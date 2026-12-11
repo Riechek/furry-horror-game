@@ -1,10 +1,11 @@
 {
   "name": "furry-horror-game",
-  "version": "0.25.0-alpha",
-  "description": "Сессия: Фурри Хоррор — локальный мультиплеер",
+  "version": "0.26.0-beta",
+  "description": "Асимметричный хоррор — 2 этажа, крюки, классы, локальный чат",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js"
   },
   "dependencies": {
     "express": "^4.18.2",
