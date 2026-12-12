@@ -54,7 +54,7 @@ setInterval(() => {
 
 server.listen(PORT, () => {
     console.log('\n========================================');
-    console.log('✅ СЕРВЕР V0.26.0-beta ЗАПУЩЕН');
+    console.log('✅ СЕРВЕР v1.0.0 ЗАПУЩЕН');
     console.log(`🌐 Локально:        http://localhost:${PORT}`);
     getIPs().forEach(ip => console.log(`📱 Для друзей:      http://${ip}:${PORT}`));
     console.log('========================================\n');

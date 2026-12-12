@@ -1,6 +1,6 @@
 {
   "name": "furry-horror-game",
-  "version": "0.26.1-beta",
+  "version": "1.0.0",
   "description": "Асимметричный хоррор — 2 этажа, крюки, классы, локальный чат",
   "main": "server.js",
   "scripts": {
