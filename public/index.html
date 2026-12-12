@@ -303,7 +303,40 @@
             </div>
         </div>
     </div>
+    <div id="adminPanel" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:40; width:92%; max-width:540px; max-height:85vh; overflow-y:auto; background:rgba(10,14,23,0.97); border:2px solid #ff4757; border-radius:12px; padding:22px; box-shadow:0 0 50px rgba(255,71,87,0.45);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; border-bottom:1px solid #334155; padding-bottom:8px;">
+            <h3 style="color:#ff4757; font-size:18px;">🛡️ АДМИН-ПАНЕЛЬ МИТУ-МАСИ</h3>
+            <button onclick="toggleAdminPanel()" style="padding:4px 10px; background:#334155;">✕</button>
+        </div>
 
+        <div id="adminAuthBox" style="display:flex; gap:10px;">
+            <input type="password" id="adminPassInput" placeholder="Введи пароль..." style="flex:1; padding:8px; background:#1e293b; color:white; border:1px solid #475569; border-radius:4px; font-family:'Courier New',monospace;">
+            <button onclick="submitAdminPass()" style="background:#ff4757; border:none;">Войти</button>
+        </div>
+
+        <div id="adminControls" style="display:none; flex-direction:column; gap:14px;">
+            <div style="font-size:12px; color:#94a3b8; text-transform:uppercase;">⚡ Чит-функции для себя</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button onclick="toggleWallhack()">👁️ Валлхак / Свет</button>
+                <button onclick="adminCmd('speedBoost')">⚡ Скорость x2</button>
+                <button onclick="adminCmd('resetCooldown')">❄️ Сброс КД</button>
+                <button onclick="adminCmd('setFloor', null, 1)">🏢 1 этаж</button>
+                <button onclick="adminCmd('setFloor', null, 2)">🏢 2 этаж</button>
+            </div>
+
+            <div style="font-size:12px; color:#94a3b8; text-transform:uppercase;">🎮 Управление матчем</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button onclick="adminCmd('takeHost')">👑 Забрать хоста</button>
+                <button onclick="adminCmd('fixAllGens')">🔧 Починить все гены</button>
+                <button onclick="adminCmd('forceWin', null, 'survivors')">🎉 Победа студентов</button>
+                <button onclick="adminCmd('forceWin', null, 'maniac')">💀 Победа маньяка</button>
+                <button onclick="adminCmd('backToLobby')">🔙 В лобби</button>
+            </div>
+
+            <div style="font-size:12px; color:#94a3b8; text-transform:uppercase;">👥 Игроки в комнате</div>
+            <div id="adminPlayerList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+    </div>
     <div id="lobby">
         <h2>🎮 ЛОББИ ИНСТИТУТА</h2>
         <div class="section-title">🗺 Выбор корпуса</div>

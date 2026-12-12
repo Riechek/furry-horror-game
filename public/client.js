@@ -42,6 +42,9 @@ const CHAT_MESSAGE_LIFETIME = 8000;
 let floor1Pattern = null;
 let floor2Pattern = null;
 
+let isAdmin = false;
+let adminWallhack = false;
+
 function createFloorPatterns() {
     const c1 = document.createElement('canvas');
     c1.width = 64; c1.height = 64;
@@ -90,7 +93,7 @@ window.addEventListener('resize', () => {
 const CODE_TO_KEY = {
     'KeyW': 'w', 'KeyA': 'a', 'KeyS': 's', 'KeyD': 'd',
     'ArrowUp': 'arrowup', 'ArrowDown': 'arrowdown', 'ArrowLeft': 'arrowleft', 'ArrowRight': 'arrowright',
-    'KeyE': 'e', 'KeyQ': 'q', 'KeyF': 'f', 'KeyT': 't'
+    'KeyE': 'e', 'KeyQ': 'q', 'KeyF': 'f'
 };
 
 function join() {
@@ -157,6 +160,25 @@ socket.on('playerUnhooked', d => flash(`❤️ ${d.rescuer} снял ${d.name} �
 socket.on('playerHealed', d => flash(`🩹 ${d.name} вылечен!`));
 socket.on('genFixed', d => { camera.shake = 10; flash(`⚡ Починено: ${d.name}!`); });
 socket.on('converted', d => { camera.shake = 14; flash(`🐾 ${d.name} обратился в фурри!`); });
+
+socket.on('hostTransferred', d => flash(`👑 Новый хост: ${d.name}`));
+socket.on('playerKickedMsg', d => flash(`🚫 Игрок ${d.name} кикнут из комнаты`));
+socket.on('kicked', reason => {
+    alert(reason);
+    location.reload();
+});
+socket.on('adminAuthResult', d => {
+    if (d.ok) {
+        isAdmin = true;
+        document.getElementById('adminAuthBox').style.display = 'none';
+        document.getElementById('adminControls').style.display = 'flex';
+        renderAdminPlayers();
+        flash('🛡️ Доступ администратора разрешён');
+    } else {
+        flash('❌ Неверный пароль!');
+    }
+});
+socket.on('adminNotify', msg => flash(msg));
 
 socket.on('chatMessage', (data) => {
     const now = Date.now();
@@ -242,6 +264,15 @@ function handleKey(e, isDown) {
 }
 
 window.addEventListener('keydown', e => {
+    if (e.code === 'Backquote' || e.code === 'F9') {
+        e.preventDefault();
+        toggleAdminPanel();
+        return;
+    }
+    if (document.activeElement === document.getElementById('adminPassInput')) {
+        if (e.code === 'Enter') submitAdminPass();
+        return;
+    }
     if (document.activeElement === chatInput) {
         if (e.code === 'Enter') {
             const text = chatInput.value.trim();
@@ -309,6 +340,10 @@ function updateLobby() {
         }
         if (iAmHost) {
             html += `<button class="blue" onclick="setRole('${id}','maniac')">🐺 Маньяк</button> <button onclick="setRole('${id}','student')">🎒 Студент</button>`;
+            if (!isMe) {
+                html += ` <button style="background:#d97706;" onclick="transferHost('${id}')" title="Передать хоста">👑 Хост</button>`;
+                html += ` <button style="background:#b91c1c;" onclick="kickPlayer('${id}')" title="Выгнать игрока">🚫 Кик</button>`;
+            }
         }
         html += '</div>';
         row.innerHTML = html;
@@ -323,6 +358,72 @@ window.setRole = (targetId, role) => socket.emit('assignRole', { targetId, role 
 window.setManiacClass = (targetId, maniacClass) => socket.emit('setManiacClass', { targetId, maniacClass });
 window.setStudentClass = (studentClass) => socket.emit('setStudentClass', { studentClass });
 startBtn.addEventListener('click', () => socket.emit('startGame'));
+
+window.transferHost = (targetId) => {
+    if (confirm('Передать права хоста этому игроку?')) {
+        socket.emit('transferHost', targetId);
+    }
+};
+
+window.kickPlayer = (targetId) => {
+    if (confirm('Кикнуть этого игрока из комнаты?')) {
+        socket.emit('kickPlayer', targetId);
+    }
+};
+
+window.toggleAdminPanel = () => {
+    const panel = document.getElementById('adminPanel');
+    const isHidden = panel.style.display === 'none' || !panel.style.display;
+    panel.style.display = isHidden ? 'block' : 'none';
+    if (isHidden) {
+        if (isAdmin) renderAdminPlayers();
+        else document.getElementById('adminPassInput').focus();
+    } else {
+        canvas.focus();
+    }
+};
+
+window.submitAdminPass = () => {
+    const val = document.getElementById('adminPassInput').value;
+    socket.emit('adminAuth', val);
+};
+
+window.adminCmd = (action, targetId = null, value = null) => {
+    socket.emit('adminAction', { action, targetId, value });
+    setTimeout(renderAdminPlayers, 150);
+};
+
+window.toggleWallhack = () => {
+    adminWallhack = !adminWallhack;
+    flash(adminWallhack ? '👁️ Валлхак ВКЛ' : '🌑 Валлхак ВЫКЛ');
+};
+
+function renderAdminPlayers() {
+    const list = document.getElementById('adminPlayerList');
+    if (!list) return;
+    list.innerHTML = '';
+    for (const id in players) {
+        const p = players[id];
+        const row = document.createElement('div');
+        row.style.cssText = 'background:#1e293b; padding:8px 10px; border-radius:6px; display:flex; flex-direction:column; gap:6px;';
+        row.innerHTML = `
+            <div style="display:flex; justify-content:space-between; font-size:13px;">
+                <b style="color:${p.color}">${p.name} ${id === myId ? '(ты)' : ''} ${p.isHost ? '👑' : ''}</b>
+                <span>${p.role} | ${p.floor || 1} эт. | ${p.healthState || 'ok'}</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpToPlayer','${id}')">🌀 К нему</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpPlayerToMe','${id}')">🧲 Ко мне</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('healPlayer','${id}')">🩹 Вылечить</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('downPlayer','${id}')">💀 Повалить</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('convertPlayer','${id}')">🐾 В фурри</button>
+                <button style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="adminCmd('transferHost','${id}')">👑 Хост</button>
+                ${id !== myId ? `<button style="padding:4px 8px; font-size:11px; background:#b91c1c;" onclick="adminCmd('kick','${id}')">🚫 Кик</button>` : ''}
+            </div>
+        `;
+        list.appendChild(row);
+    }
+}
 
 function updateRole() {
     const p = players[myId]; if (!p) return;
@@ -533,56 +634,45 @@ function drawCharacter(p, isMe, myPlayer, myFloor) {
     ctx.save();
     ctx.rotate(angle);
     if (isDying) {
-            // Пульсирующая красная аура помощи на полу
-            const pulse = 22 + Math.sin(Date.now() / 160) * 4;
-            ctx.strokeStyle = 'rgba(255, 71, 87, 0.65)';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(0, 0, pulse, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Ноги (слегка согнуты)
-            ctx.fillStyle = '#1e293b';
-            ctx.strokeStyle = '#0a0d14';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.roundRect(-22, -7, 14, 6, 3);
-            ctx.roundRect(-20, 2, 13, 6, 3);
-            ctx.fill();
-            ctx.stroke();
-
-            // Раскинутые руки
-            ctx.fillStyle = p.color;
-            ctx.beginPath();
-            ctx.roundRect(-2, -16, 6, 12, 3);
-            ctx.roundRect(1, 5, 6, 12, 3);
-            ctx.fill();
-            ctx.stroke();
-
-            // Торс (куртка/худи студента)
-            ctx.fillStyle = p.color;
-            ctx.beginPath();
-            ctx.roundRect(-11, -9, 20, 18, 6);
-            ctx.fill();
-            ctx.stroke();
-
-            // Голова набок
-            ctx.fillStyle = '#f8fafc';
-            ctx.beginPath();
-            ctx.arc(13, 1, 8.5, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-
-            // Закрытые/зажмуренные глаза (крестики)
-            ctx.strokeStyle = '#0f172a';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(14, -3.5); ctx.lineTo(17, -1);
-            ctx.moveTo(17, -3.5); ctx.lineTo(14, -1);
-            ctx.moveTo(14, 2.5); ctx.lineTo(17, 5);
-            ctx.moveTo(17, 2.5); ctx.lineTo(14, 5);
-            ctx.stroke();
-        } else {
+        const pulse = 22 + Math.sin(Date.now() / 160) * 4;
+        ctx.strokeStyle = 'rgba(255, 71, 87, 0.65)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#0a0d14';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-22, -7, 14, 6, 3);
+        ctx.roundRect(-20, 2, 13, 6, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.roundRect(-2, -16, 6, 12, 3);
+        ctx.roundRect(1, 5, 6, 12, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.roundRect(-11, -9, 20, 18, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(13, 1, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(14, -3.5); ctx.lineTo(17, -1);
+        ctx.moveTo(17, -3.5); ctx.lineTo(14, -1);
+        ctx.moveTo(14, 2.5); ctx.lineTo(17, 5);
+        ctx.moveTo(17, 2.5); ctx.lineTo(14, 5);
+        ctx.stroke();
+    } else {
         ctx.fillStyle = p.role === 'maniac' ? '#b31222' : p.color;
         ctx.beginPath();
         ctx.ellipse(0, 0, 11, 17, 0, 0, Math.PI * 2);
@@ -809,8 +899,8 @@ function draw() {
         if (p.hiding || p.offline) continue;
         const pFloor = p.floor || 1;
         const isHookedOrDying = p.role === 'student' && (p.healthState === 'hooked' || p.healthState === 'dying');
-        const showThroughWalls = deanVisionActive || (isHookedOrDying && pFloor === myFloor);
-        if (pFloor !== myFloor && !deanVisionActive) continue;
+        const showThroughWalls = adminWallhack || deanVisionActive || (isHookedOrDying && pFloor === myFloor);
+        if (pFloor !== myFloor && !adminWallhack && !deanVisionActive) continue;
         const d = myPlayer ? Math.hypot(p.x - myPlayer.x, p.y - myPlayer.y) : 0;
         if (id !== myId && !showThroughWalls && d > VIEW_RADIUS + 40) continue;
         if (id !== myId && !showThroughWalls && !hasLineOfSight(myPlayer, p)) continue;
@@ -829,22 +919,17 @@ function draw() {
         if (pt.life <= 0) particles.splice(i, 1);
     }
     ctx.restore();
-     if (myPlayer && gameState === 'playing') {
+    if (myPlayer && gameState === 'playing' && !adminWallhack) {
         drawFogOfWar(myPlayer, floorWalls);
     }
-
-    // 12.5 РЕНТГЕН ДЕКАНА (рисуем ПОВЕРХ тумана войны, чтобы видеть сквозь стены и темноту!)
     if (deanVisionActive && myPlayer && gameState === 'playing') {
         ctx.save();
         ctx.translate(-camera.x + shakeX, -camera.y + shakeY);
-
         for (const id in players) {
             const p = players[id];
             if (id === myId || p.offline || p.role === 'maniac') continue;
             const pFloor = p.floor || 1;
             const pulse = 24 + Math.sin(Date.now() / 110) * 6;
-
-            // Яркая пульсирующая аура сквозь темноту
             const glow = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, pulse + 16);
             glow.addColorStop(0, 'rgba(255, 71, 87, 0.95)');
             glow.addColorStop(0.5, 'rgba(255, 165, 2, 0.55)');
@@ -853,28 +938,21 @@ function draw() {
             ctx.beginPath();
             ctx.arc(p.x, p.y, pulse + 16, 0, Math.PI * 2);
             ctx.fill();
-
-            // Контур силуэта
             ctx.strokeStyle = '#ff4757';
             ctx.lineWidth = 2.5;
             ctx.beginPath();
             ctx.arc(p.x, p.y, 15, 0, Math.PI * 2);
             ctx.stroke();
-
-            // Подпись с именем, этажом и статусом (в шкафу / ранен)
             const statusText = p.hiding ? ' [В ШКАФУ!]' : pFloor !== myFloor ? ` [${pFloor} ЭТ.]` : '';
             const label = `👁️ ${p.name}${statusText}`;
-
             ctx.font = 'bold 13px "Courier New", monospace';
             ctx.textAlign = 'center';
             const textW = ctx.measureText(label).width;
             ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
             ctx.fillRect(p.x - textW / 2 - 5, p.y - 34, textW + 10, 17);
-
             ctx.fillStyle = p.hiding ? '#f1c40f' : '#ff6b81';
             ctx.fillText(label, p.x, p.y - 21);
         }
-
         ctx.restore();
     }
     if (myPlayer && myPlayer.role === 'student' && gameState === 'playing') {

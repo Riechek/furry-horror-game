@@ -8,7 +8,7 @@ const MANIAC_CLASSES = {
 const STUDENT_CLASSES = {
     botan: { name: '🤓 Ботан', desc: 'Чинит на 30% быстрее', speed: 3.1, repairBonus: 1.3 },
     sport: { name: '🏃 Спортсмен', desc: 'Бегает быстрее всех', speed: 3.55, repairBonus: 1.0 },
-    stealth: { name: '🥷 Тихоня', desc: 'Не оставляет следов крови', speed: 3.2, repairBonus: 1.0 },
+    stealth: { name: '🐋 Тихоня', desc: 'Не оставляет следов крови', speed: 3.2, repairBonus: 1.0 },
     hacker: { name: '💻 Хакер', desc: 'Подсвечивает генераторы', speed: 3.2, repairBonus: 1.1 }
 };
 
