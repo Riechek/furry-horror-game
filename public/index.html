@@ -2,68 +2,322 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Сессия: Фурри Хоррор</title>
     <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a1a; color: white; font-family: 'Courier New', monospace; }
-        body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-        #gameCanvas { background: #22283a; border: 2px solid #34495e; outline: none; display: block; }
-        #ui { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; z-index: 10; background: rgba(20,20,30,0.95); padding: 30px; border-radius: 8px; border: 2px solid #34495e; }
-        #ui input { padding: 10px; font-size: 18px; border-radius: 4px; border: 1px solid #34495e; background: #2c3e50; color: white; margin-bottom: 10px; width: 250px; }
-        #ui button { padding: 10px 20px; font-size: 18px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; }
-        #ui button:hover { background: #c0392b; }
-        #roleDisplay { font-size: 16px; font-weight: bold; margin-top: 10px; position: absolute; top: 10px; left: 10px; z-index: 5; text-shadow: 1px 1px 2px black; }
-        #overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.9); color: #fff; font-size: 48px; align-items: center; justify-content: center; text-align: center; z-index: 99; flex-direction: column; }
-        #lobby { display: none; position: fixed; inset: 0; background: rgba(20,20,30,0.98); color: #fff; z-index: 98; padding: 30px; overflow-y: auto; }
-        #lobby h2 { text-align: center; color: #f1c40f; font-size: 36px; margin-bottom: 20px; }
-        .player-row { display: flex; align-items: center; justify-content: space-between; padding: 12px; margin: 8px 0; background: #2c3e50; border-radius: 4px; flex-wrap: wrap; }
-        .player-row .name { font-size: 20px; }
-        .player-row .role { color: #bdc3c7; margin-left: 15px; font-weight: bold; }
-        .class-select { display: flex; gap: 5px; margin-left: 10px; flex-wrap: wrap; }
-        .class-btn { padding: 5px 10px; font-size: 12px; background: #34495e; border: 2px solid transparent; border-radius: 3px; cursor: pointer; color: white; }
-        .class-btn:hover { background: #4a6278; }
-        .class-btn.selected { border-color: #f1c40f; background: #2c3e50; }
-        #minimap { position: absolute; right: 10px; bottom: 10px; border: 2px solid #34495e; background: #1a1a1a; }
-        button { padding: 8px 16px; font-size: 16px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; margin: 4px; }
-        button:hover { background: #c0392b; }
-        button.green { background: #27ae60; }
-        button.green:hover { background: #1e8449; }
-        button.blue { background: #3498db; }
-        button.blue:hover { background: #2471a3; }
-        .map-select { display: flex; gap: 10px; justify-content: center; margin: 20px 0; }
-        .map-btn { padding: 15px 25px; font-size: 18px; background: #34495e; border: 3px solid transparent; border-radius: 6px; cursor: pointer; color: white; }
-        .map-btn:hover { background: #4a6278; }
-        .map-btn.selected { border-color: #f1c40f; background: #2c3e50; }
-        .section-title { color: #f1c40f; font-size: 20px; margin: 20px 0 10px; text-align: center; }
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body {
+            background: #07090f;
+            color: #e2e8f0;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            outline: none;
+            cursor: crosshair;
+        }
+
+        .crt-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 5;
+            background: 
+                radial-gradient(circle at center, transparent 55%, rgba(0, 0, 0, 0.72) 100%),
+                repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.12) 0px, rgba(0, 0, 0, 0.12) 1px, transparent 1px, transparent 3px);
+        }
+
+        #ui {
+            position: fixed;
+            inset: 0;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: radial-gradient(circle at center, #141926 0%, #05070c 100%);
+            padding: 20px;
+        }
+
+        .title-glitch {
+            font-size: clamp(32px, 5vw, 60px);
+            font-weight: 900;
+            color: #ff4757;
+            text-shadow: 0 0 20px rgba(255, 71, 87, 0.6), 3px 3px 0px #2ed573;
+            margin-bottom: 12px;
+            text-align: center;
+            letter-spacing: 2px;
+        }
+
+        .subtitle {
+            color: #94a3b8;
+            font-size: 14px;
+            margin-bottom: 30px;
+            text-align: center;
+            max-width: 520px;
+            line-height: 1.4;
+        }
+
+        .card {
+            background: rgba(15, 20, 32, 0.92);
+            border: 1px solid rgba(255, 71, 87, 0.35);
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.8), inset 0 0 20px rgba(255, 71, 87, 0.08);
+            border-radius: 12px;
+            padding: 28px;
+            width: 100%;
+            max-width: 440px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        input[type="text"] {
+            background: #090d16;
+            border: 1px solid #334155;
+            color: #fff;
+            padding: 14px 16px;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 16px;
+            outline: none;
+        }
+
+        input[type="text"]:focus {
+            border-color: #ff4757;
+            box-shadow: 0 0 12px rgba(255, 71, 87, 0.35);
+        }
+
+        button {
+            background: #1e293b;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 9px 14px;
+            border-radius: 8px;
+            font-family: inherit;
+            font-weight: 700;
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        button:hover {
+            background: #334155;
+            border-color: #94a3b8;
+        }
+
+        #joinBtn, #startBtn {
+            background: linear-gradient(135deg, #ff4757 0%, #c0392b 100%);
+            border: none;
+            color: #fff;
+            font-size: 16px;
+            padding: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            box-shadow: 0 4px 15px rgba(255, 71, 87, 0.4);
+        }
+
+        #joinBtn:hover, #startBtn:hover {
+            filter: brightness(1.12);
+        }
+
+        #lobby {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 15;
+            width: 92%;
+            max-width: 780px;
+            max-height: 88vh;
+            overflow-y: auto;
+            background: rgba(12, 16, 26, 0.95);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.9);
+            border-radius: 14px;
+            padding: 26px;
+        }
+
+        #lobby h2 {
+            font-size: 22px;
+            color: #ff4757;
+            margin-bottom: 14px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            padding-bottom: 10px;
+        }
+
+        .section-title {
+            font-size: 13px;
+            color: #94a3b8;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin: 14px 0 8px;
+        }
+
+        #mapSelect {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .map-btn.selected, .class-btn.selected {
+            background: #2ed573;
+            color: #05070c;
+            border-color: #2ed573;
+        }
+
+        #playerList {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 18px;
+        }
+
+        .player-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 12px 16px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .player-row .name { font-weight: 800; font-size: 15px; margin-right: 10px; }
+        .player-row .role { font-size: 13px; opacity: 0.9; }
+        .class-select { display: inline-flex; gap: 6px; margin-right: 8px; flex-wrap: wrap; }
+        .class-btn { padding: 5px 10px; font-size: 12px; }
+        button.blue { background: #2980b9; border-color: #3498db; }
+
+        .lobby-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 15px;
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid rgba(255,255,255,0.1);
+        }
+
+        #hostHint { color: #f1c40f; font-size: 13px; }
+
+        #roleDisplay {
+            position: fixed;
+            top: 15px;
+            left: 15px;
+            z-index: 10;
+            background: rgba(10, 14, 23, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            padding: 8px 14px;
+            border-radius: 8px;
+            font-weight: 800;
+            font-size: 14px;
+        }
+
+        #minimap {
+            position: fixed;
+            bottom: 85px;
+            right: 15px;
+            z-index: 10;
+            border: 2px solid rgba(255, 255, 255, 0.25);
+            border-radius: 8px;
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.8);
+            display: none;
+        }
+
+        #chatMessages {
+            position: fixed;
+            bottom: 125px;
+            left: 15px;
+            z-index: 10;
+            max-width: 380px;
+            pointer-events: none;
+        }
+
+        #chatInput {
+            display: none;
+            position: fixed;
+            bottom: 85px;
+            left: 15px;
+            z-index: 12;
+            width: 340px;
+            padding: 10px 14px;
+            background: rgba(10, 14, 23, 0.92);
+            border: 1px solid #ff4757;
+            color: #fff;
+            border-radius: 6px;
+            font-family: inherit;
+            font-size: 14px;
+            outline: none;
+        }
+
+        #overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 25;
+            background: rgba(5, 7, 12, 0.92);
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: clamp(28px, 4vw, 52px);
+            font-weight: 800;
+            color: #ff4757;
+            text-align: center;
+            text-shadow: 0 0 25px rgba(255, 71, 87, 0.7);
+        }
+
+        .controls-hint {
+            font-size: 12px;
+            color: #64748b;
+            text-align: center;
+            line-height: 1.5;
+        }
     </style>
 </head>
 <body>
-    <div id="ui">
-        <h1 style="color: #f1c40f; margin-bottom: 20px;">🐾 СЕССИЯ: ФУРРИ ХОРРОР</h1>
-        <input type="text" id="playerName" placeholder="Введи ник" maxlength="15">
-        <br>
-        <button id="joinBtn">Войти в игру</button>
-        <p style="margin-top: 15px; color: #95a5a6; font-size: 14px;">WASD — движение, E — чинить/проверить, Q — прятаться, F — способность</p>
-    </div>
     <canvas id="gameCanvas" tabindex="0"></canvas>
-    <canvas id="minimap" width="200" height="150"></canvas>
-    <div id="chatContainer" style="position: absolute; bottom: 80px; left: 15px; width: 400px; max-height: 200px; overflow-y: auto; pointer-events: none;">
-    <div id="chatMessages"></div>
-</div>
-<input type="text" id="chatInput" placeholder="Нажми Enter чтобы написать..." style="position: absolute; bottom: 10px; left: 15px; width: 400px; padding: 8px; font-size: 14px; background: rgba(0,0,0,0.7); color: white; border: 1px solid #34495e; border-radius: 4px; display: none;">
+    <div class="crt-overlay"></div>
+
     <div id="roleDisplay"></div>
-    <div id="overlay"></div>
-    <div id="lobby">
-        <h2>🎮 ЛОББИ</h2>
-        <div class="section-title">🗺️ Выбор карты</div>
-        <div class="map-select" id="mapSelect"></div>
-        <div class="section-title">👥 Игроки</div>
-        <div id="playerList"></div>
-        <div style="text-align: center; margin-top: 30px;">
-            <button id="startBtn" class="green" style="display:none; font-size: 24px; padding: 15px 40px;">▶ НАЧАТЬ ИГРУ</button>
-            <p id="hostHint" style="color: #95a5a6; font-size: 16px; margin-top: 15px;"></p>
+    <canvas id="minimap" width="200" height="150"></canvas>
+    <div id="chatMessages"></div>
+    <input type="text" id="chatInput" placeholder="Сообщение (Enter — отправить, Esc — отмена)..." maxlength="120">
+
+    <div id="ui">
+        <div class="title-glitch">🐾 СЕССИЯ: ФУРРИ ХОРРОР</div>
+        <div class="subtitle">Ночной корпус МИТУ-МАСИ. Почини генераторы до того, как маньяк превратит всю группу.</div>
+        <div class="card">
+            <input type="text" id="playerName" placeholder="Введи свой никнейм..." maxlength="18" autofocus>
+            <button id="joinBtn">Войти в корпус</button>
+            <div class="controls-hint">
+                WASD — движение • Мышь — фонарик • E — чинить/спасать<br>
+                Q — шкафчик • F — способность • Enter — чат
+            </div>
         </div>
     </div>
+
+    <div id="lobby">
+        <h2>🎮 ЛОББИ ИНСТИТУТА</h2>
+        <div class="section-title">🗺 Выбор корпуса</div>
+        <div id="mapSelect"></div>
+        <div class="section-title">👥 Студенты и охотник</div>
+        <div id="playerList"></div>
+        <div class="lobby-footer">
+            <span id="hostHint">Ожидание игроков...</span>
+            <button id="startBtn">▶ Начать пару</button>
+        </div>
+    </div>
+
+    <div id="overlay"></div>
+
     <script src="/socket.io/socket.io.js"></script>
     <script src="client.js"></script>
 </body>

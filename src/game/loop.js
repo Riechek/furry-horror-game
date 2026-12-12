@@ -33,6 +33,7 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
         if (p.hiding) continue;
 
         let curSpeed = p.baseSpeed;
+        if (p.adminSpeed) curSpeed *= 2;
         if (p.role === 'maniac') {
             if (p.wipeUntil > now) curSpeed *= 0.45;
             else if (p.carryingId) curSpeed *= 0.82;
