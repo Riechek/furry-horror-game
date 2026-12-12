@@ -1,7 +1,17 @@
-import { S, me } from './state.js';
+import { S, me, isWatcher } from './state.js';
 import { canvas, ctx, minimap, mctx } from './dom.js';
-import { MINI_W, MINI_H, HIDE_RANGE, CHECK_RANGE } from './config.js';
+import { MINI_W, MINI_H, HIDE_RANGE, CHECK_RANGE, GATE_RANGE } from './config.js';
 import { spawnSpark } from './ui.js';
+
+const FLOORS = {
+    1: { wall: '#263244', top: '#3b4d66', ind: '#38bdf8' },
+    2: { wall: '#352b4d', top: '#4e4070', ind: '#a855f7' },
+    3: { wall: '#263a34', top: '#3b5449', ind: '#2ed573' },
+    4: { wall: '#3a2634', top: '#543b49', ind: '#ff6b81' },
+    5: { wall: '#3a3326', top: '#54493b', ind: '#ffa502' }
+};
+function floorTheme(f) { return FLOORS[f] || FLOORS[1]; }
+function maxFloor() { return (S.map && S.map.floors) || 2; }
 
 export function init() {
     createPatterns();
@@ -103,7 +113,7 @@ function drawFog(m, floorWalls) {
 }
 
 function drawMinimap(m) {
-    const fl = m.floor || 1, spec = m.role === 'spectator';
+    const fl = m.floor || 1, watch = isWatcher();
     mctx.fillStyle = 'rgba(8,12,20,0.92)'; mctx.fillRect(0, 0, MINI_W, MINI_H);
     const sx = MINI_W / S.MAP_W, sy = MINI_H / S.MAP_H;
     mctx.strokeStyle = 'rgba(46,213,115,0.08)'; mctx.lineWidth = 1;
@@ -112,11 +122,14 @@ function drawMinimap(m) {
     mctx.fillStyle = '#475569';
     for (const w of S.map.walls) if ((w.floor || 1) === fl) mctx.fillRect(w.x * sx, w.y * sy, Math.max(1.5, w.w * sx), Math.max(1.5, w.h * sy));
     if (S.map.stairs) { mctx.fillStyle = '#f1c40f'; for (const st of S.map.stairs) if ((st.floor || 1) === fl) mctx.fillRect(st.x * sx, st.y * sy, st.w * sx, st.h * sy); }
+    for (const gate of S.gates) { if ((gate.floor || 1) !== fl) continue; mctx.fillStyle = gate.open ? '#2ed573' : S.gatesPowered ? '#ffa502' : '#64748b'; mctx.fillRect(gate.x * sx, gate.y * sy, Math.max(2, gate.w * sx), Math.max(2, gate.h * sy)); }
     for (const g of S.generators) { if ((g.floor || 1) !== fl) continue; mctx.fillStyle = g.fixed ? '#2ed573' : '#ffa502'; mctx.beginPath(); mctx.arc(g.x * sx + 2, g.y * sy + 2, 3, 0, Math.PI * 2); mctx.fill(); }
-    if (spec) for (const id in S.players) { const p = S.players[id]; if (p.offline || (p.floor || 1) !== fl) continue; mctx.fillStyle = p.color; mctx.beginPath(); mctx.arc(p.x * sx, p.y * sy, 2.5, 0, Math.PI * 2); mctx.fill(); }
+    if (watch) for (const id in S.players) { const p = S.players[id]; if (p.offline || (p.floor || 1) !== fl) continue; mctx.fillStyle = p.color; mctx.beginPath(); mctx.arc(p.x * sx, p.y * sy, 2.5, 0, Math.PI * 2); mctx.fill(); }
     mctx.strokeStyle = 'rgba(255,255,255,0.25)'; mctx.lineWidth = 1;
     mctx.strokeRect(S.camera.x * sx, S.camera.y * sy, S.VIEW_W * sx, S.VIEW_H * sy);
     mctx.fillStyle = m.color; mctx.beginPath(); mctx.arc(m.x * sx, m.y * sy, 4, 0, Math.PI * 2); mctx.fill();
+    mctx.fillStyle = floorTheme(fl).ind; mctx.font = 'bold 11px "Courier New", monospace'; mctx.textAlign = 'left';
+    mctx.fillText(`ЭТ ${fl}/${maxFloor()}`, 6, 14);
 }
 
 function drawCharacter(p, isMe, m, myFloor) {
@@ -167,6 +180,7 @@ function drawCharacter(p, isMe, m, myFloor) {
     let badge = '';
     if (p.role === 'maniac') badge = '🐺';
     else if (p.role === 'furry') badge = '🐾';
+    else if (p.role === 'escaped') badge = '🏃';
     else if (hooked) badge = '🪝';
     else if (dying) badge = '💀';
     else if (p.healthState === 'injured') badge = '🩸';
@@ -190,12 +204,63 @@ function drawCharacter(p, isMe, m, myFloor) {
     ctx.restore();
 }
 
+function drawGates(m, myFloor) {
+    for (const gate of S.gates) {
+        if ((gate.floor || 1) !== myFloor) continue;
+        const powered = S.gatesPowered;
+        const glow = ctx.createRadialGradient(gate.x + gate.w / 2, gate.y + gate.h / 2, 4, gate.x + gate.w / 2, gate.y + gate.h / 2, 90);
+        glow.addColorStop(0, gate.open ? 'rgba(46,213,115,0.5)' : powered ? 'rgba(255,165,2,0.35)' : 'rgba(100,116,139,0.15)');
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow; ctx.fillRect(gate.x - 60, gate.y - 60, gate.w + 120, gate.h + 120);
+        ctx.fillStyle = gate.open ? 'rgba(46,213,115,0.25)' : powered ? 'rgba(255,165,2,0.15)' : 'rgba(51,65,85,0.4)';
+        ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
+        ctx.strokeStyle = gate.open ? '#2ed573' : powered ? '#ffa502' : '#64748b';
+        ctx.lineWidth = 3; ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+        for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(gate.x + (gate.w / 4) * i, gate.y + 4); ctx.lineTo(gate.x + (gate.w / 4) * i, gate.y + gate.h - 4); ctx.stroke(); }
+        ctx.font = 'bold 13px "Courier New", monospace'; ctx.textAlign = 'center';
+        ctx.fillStyle = gate.open ? '#2ed573' : powered ? '#ffa502' : '#94a3b8';
+        ctx.fillText(gate.open ? '🚪 ОТКРЫТО — БЕГИ!' : powered ? `🚪 ВОРОТА ${Math.floor(gate.progress)}%` : '🚪 ВОРОТА (нет питания)', gate.x + gate.w / 2, gate.y - 10);
+        if (powered && !gate.open) {
+            ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(gate.x, gate.y + gate.h + 6, gate.w, 6);
+            ctx.fillStyle = '#ffa502'; ctx.fillRect(gate.x + 1, gate.y + gate.h + 7, (gate.w - 2) * gate.progress / 100, 4);
+        }
+        if (m && m.role === 'student' && powered && !gate.open) {
+            const d = Math.hypot(m.x - (gate.x + gate.w / 2), m.y - (gate.y + gate.h / 2));
+            if (d < GATE_RANGE) { ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.fillText('[E] ОТКРЫТЬ ВОРОТА', gate.x + gate.w / 2, gate.y + gate.h + 26); }
+        }
+    }
+}
+
+function drawSkillCheck() {
+    const sk = S.skillPending;
+    if (!sk) return;
+    const pos = Math.min(1, (performance.now() - sk.start) / sk.duration);
+    const W = 340, H = 22, X = S.VIEW_W / 2 - W / 2, Y = S.VIEW_H - 150;
+    ctx.save();
+    ctx.fillStyle = 'rgba(7,9,15,0.9)'; ctx.fillRect(X - 12, Y - 34, W + 24, H + 52);
+    ctx.strokeStyle = '#f1c40f'; ctx.lineWidth = 2; ctx.strokeRect(X - 12, Y - 34, W + 24, H + 52);
+    ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.textAlign = 'center';
+    ctx.fillText('⚡ SKILL CHECK — жми SPACE в зоне!', S.VIEW_W / 2, Y - 12);
+    ctx.fillStyle = '#1e293b'; ctx.fillRect(X, Y, W, H);
+    const gx = X + sk.zoneStart * W, gw = sk.goodWidth * W;
+    ctx.fillStyle = 'rgba(255,165,2,0.55)'; ctx.fillRect(gx, Y, gw, H);
+    const cx = gx + gw / 2, cw = sk.greatWidth * W;
+    ctx.fillStyle = 'rgba(46,213,115,0.85)'; ctx.fillRect(cx - cw / 2, Y, cw, H);
+    ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1; ctx.strokeRect(X, Y, W, H);
+    const nx = X + pos * W;
+    ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(nx, Y - 6); ctx.lineTo(nx, Y + H + 6); ctx.stroke();
+    ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.arc(nx, Y - 8, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
 export function start() { requestAnimationFrame(frame); }
 
 function frame() {
     const m = me();
     const myFloor = m ? (m.floor || 1) : 1;
-    const iAmSpec = !!(m && m.role === 'spectator');
+    const watch = isWatcher();
+    const theme = floorTheme(myFloor);
     ctx.fillStyle = '#07090f'; ctx.fillRect(0, 0, S.VIEW_W, S.VIEW_H);
     if (!S.map) {
         ctx.fillStyle = '#ff4757'; ctx.font = 'bold 24px "Courier New", monospace'; ctx.textAlign = 'center';
@@ -206,7 +271,7 @@ function frame() {
     const shX = S.camera.shake ? (Math.random() - 0.5) * S.camera.shake : 0;
     const shY = S.camera.shake ? (Math.random() - 0.5) * S.camera.shake : 0;
     ctx.save(); ctx.translate(-S.camera.x + shX, -S.camera.y + shY);
-    ctx.fillStyle = myFloor === 1 ? (S.floor1Pattern || '#141824') : (S.floor2Pattern || '#1a162b');
+    ctx.fillStyle = (myFloor % 2 === 1 ? S.floor1Pattern : S.floor2Pattern) || (myFloor % 2 === 1 ? '#141824' : '#1a162b');
     ctx.fillRect(0, 0, S.MAP_W, S.MAP_H);
     for (const b of S.bloodDecals) { if (b.floor !== myFloor) continue; ctx.fillStyle = `rgba(165,22,22,${b.alpha})`; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill(); }
     if (S.map.stairs) for (const st of S.map.stairs) {
@@ -220,10 +285,11 @@ function frame() {
     const floorWalls = S.map.walls.filter(w => (w.floor || 1) === myFloor);
     for (const w of floorWalls) {
         ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(w.x + 7, w.y + 7, w.w, w.h);
-        ctx.fillStyle = myFloor === 1 ? '#263244' : '#352b4d'; ctx.fillRect(w.x, w.y, w.w, w.h);
-        ctx.fillStyle = myFloor === 1 ? '#3b4d66' : '#4e4070'; ctx.fillRect(w.x, w.y, w.w, Math.min(5, w.h));
+        ctx.fillStyle = theme.wall; ctx.fillRect(w.x, w.y, w.w, w.h);
+        ctx.fillStyle = theme.top; ctx.fillRect(w.x, w.y, w.w, Math.min(5, w.h));
         ctx.strokeStyle = '#111622'; ctx.lineWidth = 1.5; ctx.strokeRect(w.x, w.y, w.w, w.h);
     }
+    drawGates(m, myFloor);
     for (const h of S.hooks) {
         if ((h.floor || 1) !== myFloor) continue;
         const occ = Boolean(h.victimId);
@@ -295,24 +361,23 @@ function frame() {
     for (const id in S.players) {
         const p = S.players[id];
         if (!p || p.offline) continue;
-        if (p.role === 'spectator' && !iAmSpec) continue;
+        if ((p.role === 'spectator' || p.role === 'escaped') && !watch) continue;
         const hidden = p.hiding;
-        if (hidden && !iAmSpec) continue;
+        if (hidden && !watch) continue;
         const pf = p.floor || 1;
         const hookedOrDying = p.role === 'student' && (p.healthState === 'hooked' || p.healthState === 'dying');
-        const through = iAmSpec || S.adminWallhack || S.deanVisionActive || (hookedOrDying && pf === myFloor);
-        if (pf !== myFloor && !iAmSpec && !S.adminWallhack && !S.deanVisionActive) continue;
+        const through = watch || S.adminWallhack || S.deanVisionActive || (hookedOrDying && pf === myFloor);
+        if (pf !== myFloor && !watch && !S.adminWallhack && !S.deanVisionActive) continue;
         const d = m ? Math.hypot(p.x - m.x, p.y - m.y) : 0;
         if (id !== S.myId && !through && d > VIEW_RADIUS + 40) continue;
         if (id !== S.myId && !through && m && !hasLOS(m, p)) continue;
         if (p.role === 'student' && (p.healthState === 'injured' || p.healthState === 'dying') && p.studentClass !== 'stealth' && Math.random() < 0.1) {
-            // blood trail
             S.bloodDecals.push({ x: p.x + (Math.random() - 0.5) * 32, y: p.y + (Math.random() - 0.5) * 32, r: 2 + Math.random() * 5.5, floor: pf, alpha: 0.75 + Math.random() * 0.25 });
             if (S.bloodDecals.length > 350) S.bloodDecals.splice(0, 40);
         }
-        if (hidden && iAmSpec) { ctx.globalAlpha = 0.55; drawCharacter(p, id === S.myId, m, myFloor); ctx.globalAlpha = 1; }
+        if (hidden && watch) { ctx.globalAlpha = 0.55; drawCharacter(p, id === S.myId, m, myFloor); ctx.globalAlpha = 1; }
         else drawCharacter(p, id === S.myId, m, myFloor);
-        if (iAmSpec && m && id === m.spectateTargetId) {
+        if (watch && m && id === m.spectateTargetId) {
             ctx.strokeStyle = '#f1c40f'; ctx.setLineDash([5, 5]); ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(p.x, p.y, 24, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
         }
@@ -323,7 +388,7 @@ function frame() {
         pt.x += pt.vx; pt.y += pt.vy; pt.life--; if (pt.life <= 0) S.particles.splice(i, 1);
     }
     ctx.restore();
-    if (m && S.gameState === 'playing' && !S.adminWallhack && !iAmSpec) drawFog(m, floorWalls);
+    if (m && S.gameState === 'playing' && !S.adminWallhack && !watch) drawFog(m, floorWalls);
     if (S.deanVisionActive && m && S.gameState === 'playing') {
         ctx.save(); ctx.translate(-S.camera.x + shX, -S.camera.y + shY);
         for (const id in S.players) {
@@ -361,21 +426,22 @@ function frame() {
     if (showMini) { minimap.style.display = 'block'; drawMinimap(m); } else minimap.style.display = 'none';
     if (m && S.gameState === 'playing') {
         ctx.fillStyle = 'rgba(10,14,23,0.8)'; ctx.fillRect(S.VIEW_W - 155, 15, 140, 36);
-        ctx.strokeStyle = myFloor === 1 ? '#38bdf8' : '#a855f7'; ctx.lineWidth = 1.5; ctx.strokeRect(S.VIEW_W - 155, 15, 140, 36);
+        ctx.strokeStyle = theme.ind; ctx.lineWidth = 1.5; ctx.strokeRect(S.VIEW_W - 155, 15, 140, 36);
         ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.textAlign = 'center';
-        ctx.fillText(`🏢 ${myFloor}-Й ЭТАЖ`, S.VIEW_W - 85, 38);
+        ctx.fillText(`🏢 ${myFloor}/${maxFloor()} ЭТАЖ`, S.VIEW_W - 85, 38);
     }
     if (S.gameState === 'playing') {
         ctx.fillStyle = '#94a3b8'; ctx.font = '12px "Courier New", monospace'; ctx.textAlign = 'left';
-        if (iAmSpec) {
-            ctx.fillText('ЗРИТЕЛЬ: SPACE/ЛКМ — следить | C/ПКМ или WASD — свободный полёт | 1/2 — этаж', 15, S.VIEW_H - 16);
+        if (watch) {
+            ctx.fillText(`ЗРИТЕЛЬ: SPACE/ЛКМ — следить | C/ПКМ или WASD — полёт | 1-${maxFloor()} — этаж`, 15, S.VIEW_H - 16);
             if (S.spectateName) { ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.fillText(`👁️ Слежка: ${S.spectateName}`, 15, S.VIEW_H - 42); }
         } else if (m && m.role === 'maniac') ctx.fillText('ЛКМ — удар | E — поднять / крюк / шкаф | F — способность', 15, S.VIEW_H - 16);
-        else ctx.fillText('WASD — бег | E (зажать) — чинить / спасать | Q — шкаф | Enter — чат', 15, S.VIEW_H - 16);
+        else if (S.gatesPowered) ctx.fillText('🚪 ВОРОТА ЗАПИТАНЫ! Добеги до ворот (1 этаж) и удержи E, затем беги внутрь!', 15, S.VIEW_H - 16);
+        else ctx.fillText('WASD — бег | E (зажать) — чинить / спасать | Q — шкаф | SPACE — skill check | Enter — чат', 15, S.VIEW_H - 16);
         const fixed = S.generators.filter(g => g.fixed).length;
         ctx.fillStyle = fixed === S.generators.length ? '#2ed573' : '#f1c40f';
         ctx.font = 'bold 16px "Courier New", monospace';
-        ctx.fillText(`⚡ ГЕНЕРАТОРЫ: ${fixed} / ${S.generators.length}`, 15, S.VIEW_H - (iAmSpec && S.spectateName ? 66 : 42));
+        ctx.fillText(`⚡ ГЕНЕРАТОРЫ: ${fixed} / ${S.generators.length}`, 15, S.VIEW_H - (watch && S.spectateName ? 66 : 42));
         if (m && m.role === 'maniac') {
             ctx.textAlign = 'right';
             if (m.abilityCooldown > 0) { ctx.fillStyle = '#ff4757'; ctx.font = 'bold 15px "Courier New", monospace'; ctx.fillText(`⏳ СПОСОБНОСТЬ [F]: ${Math.ceil(m.abilityCooldown / 1000)}с`, S.VIEW_W - 15, S.VIEW_H - 16); }
@@ -389,6 +455,7 @@ function frame() {
     }
     if (m && m.hiding) { ctx.fillStyle = '#2ed573'; ctx.font = 'bold 18px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText('🙈 ТЫ В ШКАФЧИКЕ (НАЖМИ Q ЧТОБЫ ВЫЙТИ)', S.VIEW_W / 2, 75); }
     if (S.deanVisionActive) { ctx.fillStyle = 'rgba(255,71,87,0.25)'; ctx.fillRect(0, 0, S.VIEW_W, 48); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText(`👁️ РЕНТГЕН ДЕКАНА: ${Math.ceil(S.deanVisionTimer / 1000)}с`, S.VIEW_W / 2, 32); }
+    if (S.gameState === 'playing' && m && m.role === 'student') drawSkillCheck();
     if (S.flashT > 0) { ctx.fillStyle = `rgba(255,195,18,${Math.min(1, S.flashT / 35)})`; ctx.font = 'bold 20px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText(S.flashMsg, S.VIEW_W / 2, 110); S.flashT--; }
     requestAnimationFrame(frame);
 }

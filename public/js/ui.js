@@ -23,7 +23,7 @@ function join() {
     S.joinedName = name;
     el.ui.style.display = 'none';
     S.socket.emit('joinGame', name);
-    setTimeout(() => el.canvasFocus ? el.canvasFocus() : document.getElementById('gameCanvas').focus(), 100);
+    setTimeout(() => document.getElementById('gameCanvas').focus(), 100);
 }
 
 export function showLobby() { el.lobby.style.display = 'block'; updateMapSelect(); updateLobby(); }
@@ -40,6 +40,8 @@ export function updateMapSelect() {
     }
 }
 
+function roleLabel(r) { return r === 'maniac' ? '🐺 МАНЬЯК' : r === 'furry' ? '🐾 ФУРРИ' : r === 'spectator' ? '👁️ ЗРИТЕЛЬ' : r === 'escaped' ? '🏃 СБЕЖАЛ' : '🎒 Студент'; }
+
 export function updateLobby() {
     el.playerList.innerHTML = '';
     const iAmHost = S.myId === S.hostId;
@@ -48,8 +50,8 @@ export function updateLobby() {
         const row = document.createElement('div');
         row.className = 'player-row';
         const isMe = id === S.myId;
-        row.style.background = p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : p.role === 'spectator' ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
-        let html = `<div><span class="name" style="color:${p.color}">${p.name}${isMe ? ' (ты)' : ''}${p.isHost ? ' 👑' : ''}</span> <span class="role">${p.role === 'maniac' ? '🐺 МАНЬЯК' : p.role === 'furry' ? '🐾 ФУРРИ' : p.role === 'spectator' ? '👁️ ЗРИТЕЛЬ' : '🎒 Студент'}</span></div><div>`;
+        row.style.background = p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : (p.role === 'spectator' || p.role === 'escaped') ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
+        let html = `<div><span class="name" style="color:${p.color}">${p.name}${isMe ? ' (ты)' : ''}${p.isHost ? ' 👑' : ''}</span> <span class="role">${roleLabel(p.role)}</span></div><div>`;
         if (p.role === 'maniac') {
             html += '<div class="class-select">';
             for (const [key, cls] of Object.entries(S.maniacClasses)) html += `<button class="class-btn${p.maniacClass === key ? ' selected' : ''}" onclick="setManiacClass('${id}','${key}')" title="${cls.desc}">${cls.name}</button>`;
@@ -77,11 +79,11 @@ export function updateLobby() {
 
 export function updateRole() {
     const p = me(); if (!p) return;
-    let label = { maniac: '🐺 Маньяк', student: '🎒 Студент', furry: '🐾 Фурри', spectator: '👁️ Зритель' }[p.role];
+    let label = { maniac: '🐺 Маньяк', student: '🎒 Студент', furry: '🐾 Фурри', spectator: '👁️ Зритель', escaped: '🏃 Сбежал' }[p.role];
     if (p.role === 'maniac' && S.maniacClasses[p.maniacClass]) label += ' (' + S.maniacClasses[p.maniacClass].name + ')';
     if (p.role === 'student' && S.studentClasses[p.studentClass]) label += ' (' + S.studentClasses[p.studentClass].name + ')';
     el.roleDisplay.innerText = `${p.name} | ${label}`;
-    el.roleDisplay.style.color = p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : p.role === 'spectator' ? '#94a3b8' : '#2ed573';
+    el.roleDisplay.style.color = p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : (p.role === 'spectator' || p.role === 'escaped') ? '#94a3b8' : '#2ed573';
 }
 
 export function renderChat() {
@@ -126,6 +128,32 @@ export function renderAdminPlayers() {
             </div>`;
         list.appendChild(row);
     }
+}
+
+export function buildScoreboardHTML(sb) {
+    if (!sb || !sb.rows || !sb.rows.length) return '';
+    const head = `<tr style="color:#94a3b8; font-size:11px; text-transform:uppercase;">
+        <th style="text-align:left; padding:4px 8px;">Игрок</th><th style="padding:4px 6px;">Роль</th>
+        <th style="padding:4px 6px;">Гены</th><th style="padding:4px 6px;">Леч</th><th style="padding:4px 6px;">Снят</th>
+        <th style="padding:4px 6px;">Побег</th><th style="padding:4px 6px;">Крюки</th>
+        <th style="padding:4px 6px;" title="Сколько раз маньяк повалил студента">Повалено</th>
+        <th style="padding:4px 6px;">QTE 🎯/💥</th><th style="padding:4px 6px;">Очки</th></tr>`;
+    const body = sb.rows.map(r => {
+        const s = r.stats || {};
+        const mvp = r.name === sb.mvp;
+        return `<tr style="${mvp ? 'background:rgba(241,196,15,0.15);' : ''} border-top:1px solid rgba(148,163,184,0.15);">
+            <td style="text-align:left; padding:5px 8px; color:${r.color}; font-weight:bold;">${mvp ? '👑 ' : ''}${escapeHtml(r.name)}</td>
+            <td style="padding:5px 6px; font-size:11px;">${roleLabel(r.role)}</td>
+            <td style="padding:5px 6px;">${s.gens || 0}</td><td style="padding:5px 6px;">${s.heals || 0}</td>
+            <td style="padding:5px 6px;">${s.unhooks || 0}</td><td style="padding:5px 6px;">${s.escapes || 0}</td>
+            <td style="padding:5px 6px;">${s.hooks || 0}</td><td style="padding:5px 6px;">${s.downs || 0}</td>
+            <td style="padding:5px 6px;">${s.skillGreat || 0}/${s.skillMiss || 0}</td>
+            <td style="padding:5px 6px; color:#f1c40f; font-weight:bold;">${r.score}</td></tr>`;
+    }).join('');
+    return `<div style="margin-top:20px; max-width:760px; width:92%; overflow-x:auto;">
+        <div style="color:#f1c40f; font-size:14px; letter-spacing:2px; margin-bottom:6px;">📊 ИТОГИ РАУНДА ${sb.mvp ? `· MVP: ${escapeHtml(sb.mvp)}` : ''}</div>
+        <table style="width:100%; border-collapse:collapse; background:rgba(10,14,23,0.85); border:1px solid rgba(148,163,184,0.25); border-radius:8px; font-size:13px; text-align:center;">${head}${body}</table>
+    </div>`;
 }
 
 export function spawnBlood(x, y, floor, count = 8) {

@@ -11,20 +11,24 @@ export function init() {
     s.on('init', d => {
         S.map = d.map; S.MAP_W = d.map.w; S.MAP_H = d.map.h;
         S.generators = d.map.generators; S.lockers = d.map.lockers; S.hooks = d.map.hooks || [];
+        S.gates = d.gates || d.map.gates || []; S.gatesPowered = !!d.gatesPowered;
         S.players = d.players; S.gameState = d.gameState; S.hostId = d.hostId;
         S.maniacClasses = d.maniacClasses; S.studentClasses = d.studentClasses; S.currentMapKey = d.map.key;
         ui.updateRole();
-        if (S.gameState === 'lobby') ui.showLobby(); else el_hideLobby();
+        if (S.gameState === 'lobby') ui.showLobby(); else document.getElementById('lobby').style.display = 'none';
     });
-    function el_hideLobby() { document.getElementById('lobby').style.display = 'none'; }
 
     s.on('newPlayer', p => { S.players[p.id] = p; ui.updateLobby(); });
     s.on('playerDisconnected', id => { delete S.players[id]; ui.updateLobby(); });
-    s.on('state', d => { S.players = d.players; S.generators = d.generators; S.hooks = d.hooks || []; S.traps = d.traps || []; });
+    s.on('state', d => {
+        S.players = d.players; S.generators = d.generators; S.hooks = d.hooks || []; S.traps = d.traps || [];
+        S.gates = d.gates || S.gates; S.gatesPowered = !!d.gatesPowered;
+    });
     s.on('lobbyUpdate', d => { S.players = d.players; S.hostId = d.hostId; S.currentMapKey = d.mapKey; ui.updateLobby(); });
     s.on('mapChanged', d => {
         S.map = d.map; S.MAP_W = d.map.w; S.MAP_H = d.map.h;
         S.generators = d.map.generators; S.lockers = d.map.lockers; S.hooks = d.map.hooks || [];
+        S.gates = d.map.gates || []; S.gatesPowered = false;
         S.currentMapKey = d.mapKey; ui.updateLobby();
     });
 
@@ -41,6 +45,20 @@ export function init() {
     s.on('spectateFocus', d => { S.spectateName = d.name; flash(`👁️ Слежка за: ${d.name}`); });
     s.on('spectateFree', () => { S.spectateName = ''; flash('🕊️ Свободный полёт (WASD)'); });
     s.on('spectateInfo', () => { S.spectateName = ''; flash('👁️ Ты зритель: SPACE — следить, C/WASD — полёт, 1/2 — этаж'); });
+
+    s.on('skillCheck', d => { S.skillPending = { ...d, start: performance.now() }; if (window.SFX) window.SFX.blip(); });
+    s.on('skillCheckCancel', () => { S.skillPending = null; });
+    s.on('skillCheckFeedback', d => {
+        S.skillPending = null;
+        if (d.quality === 'great') { flash('🎯 ОТЛИЧНО! +бонус'); if (window.SFX) window.SFX.chime([700, 1000, 1400], 60, 0.25); }
+        else if (d.quality === 'good') { flash('✅ НОРМАЛЬНО'); if (window.SFX) window.SFX.chime([600, 800], 70, 0.2); }
+        else { flash('💥 ПРОМАХ! Генератор зашумел'); S.camera.shake = 14; if (window.SFX) { window.SFX.snap(0); window.SFX.stinger(); } }
+    });
+    s.on('skillCheckFail', d => { S.camera.shake = Math.max(S.camera.shake, 10); flash(`🔊 ${d.name} промахнулся по генератору!`); if (window.SFX) window.SFX.hit(0); });
+
+    s.on('gatesPowered', () => { flash('🚪 ВОРОТА ЗАПИТАНЫ! Беги открывать (E)'); if (window.SFX) window.SFX.chime([400, 600, 800, 1000], 90, 0.3); });
+    s.on('gateOpened', d => { flash(`🚪 Ворота ${d.id + 1} ОТКРЫТЫ! Беги внутрь!`); if (window.SFX) window.SFX.chime([600, 900, 1200], 80, 0.3); });
+    s.on('playerEscaped', d => { flash(`🏃 ${d.name} СБЕЖАЛ через ворота!`); if (window.SFX) window.SFX.chime([800, 1000, 1300, 1600], 70, 0.28); });
 
     s.on('maniacSlash', d => {
         S.slashes.push({ x: d.x, y: d.y, floor: d.floor, angle: d.angle, life: 14, maxLife: 14 });
@@ -83,7 +101,8 @@ export function init() {
 
     s.on('gameStart', d => {
         S.players = d.players; S.generators = d.generators; S.hooks = d.hooks || []; S.traps = d.traps || [];
-        S.bloodDecals = []; S.particles = []; S.chatHistory = []; S.spectateName = '';
+        S.gates = d.gates || []; S.gatesPowered = !!d.gatesPowered;
+        S.bloodDecals = []; S.particles = []; S.chatHistory = []; S.spectateName = ''; S.skillPending = null; S.scoreboard = null;
         S.gameState = 'playing';
         document.getElementById('lobby').style.display = 'none';
         document.getElementById('overlay').style.display = 'none';
@@ -91,14 +110,18 @@ export function init() {
         setTimeout(() => document.getElementById('gameCanvas').focus(), 50);
     });
 
+    s.on('scoreboard', d => { S.scoreboard = d; });
+
     s.on('gameOver', d => {
         S.gameState = 'gameover';
+        S.skillPending = null;
         const ov = document.getElementById('overlay');
         ov.style.display = 'flex';
-        let secs = 10;
+        let secs = 12;
         const render = () => ov.innerHTML = `
-            <div style="color:${d.winner === 'survivors' ? '#2ed573' : '#ff4757'}">${d.winner === 'survivors' ? '🎉 СТУДЕНТЫ СБЕЖАЛИ!' : '💀 ВСЕ ОБРАЩЕНЫ В ФУРРИ!'}</div>
-            <div style="font-size:20px; margin-top:24px; color:#f1c40f;">Возврат в лобби через ${secs} сек...</div>`;
+            <div style="color:${d.winner === 'survivors' ? '#2ed573' : '#ff4757'}; font-size:40px; font-weight:bold;">${d.winner === 'survivors' ? '🎉 СТУДЕНТЫ СБЕЖАЛИ!' : '💀 ВСЕ ОБРАЩЕНЫ В ФУРРИ!'}</div>
+            ${ui.buildScoreboardHTML(S.scoreboard)}
+            <div style="font-size:18px; margin-top:18px; color:#f1c40f;">Возврат в лобби через ${secs} сек...</div>`;
         render();
         if (window.countdownInt) clearInterval(window.countdownInt);
         window.countdownInt = setInterval(() => { secs--; if (secs <= 0) { clearInterval(window.countdownInt); window.countdownInt = null; } else render(); }, 1000);
@@ -108,7 +131,8 @@ export function init() {
         S.players = d.players; S.hostId = d.hostId; S.currentMapKey = d.mapKey;
         S.gameState = 'lobby';
         document.getElementById('overlay').style.display = 'none';
-        S.deanVisionActive = false; S.chatHistory = []; S.spectateName = '';
+        S.deanVisionActive = false; S.chatHistory = []; S.spectateName = ''; S.skillPending = null; S.scoreboard = null;
+        S.gatesPowered = false;
         ui.showLobby();
     });
 }

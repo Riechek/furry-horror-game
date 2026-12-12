@@ -1,26 +1,42 @@
 const { STUDENT_CLASSES } = require('./classes');
-const { collides, convertToFurry, checkWin } = require('./logic');
-const { REPAIR_RANGE, REPAIR_RATE, INTERACT_RANGE } = require('../config/constants');
+const { collides, convertToFurry, checkWin, ensureStats, escapePlayer } = require('./logic');
+const C = require('../config/constants');
 
 const SPEC_SPEED = 6.5;
+const R = (a, b) => a + Math.random() * (b - a);
 
-function gameTick(players, traps, currentMap, io, endGame, gameState) {
+function applySkill(p, gen, quality, io) {
+    const st = ensureStats(p);
+    if (quality === 'great') { gen.progress = Math.min(100, gen.progress + C.SKILL_GREAT_BONUS); st.skillGreat++; io.to(p.id).emit('skillCheckFeedback', { quality }); }
+    else if (quality === 'good') { gen.progress = Math.min(100, gen.progress + C.SKILL_GOOD_BONUS); st.skillGood++; io.to(p.id).emit('skillCheckFeedback', { quality }); }
+    else {
+        gen.progress = Math.max(0, gen.progress - C.SKILL_MISS_PENALTY); st.skillMiss++;
+        io.to(p.id).emit('skillCheckFeedback', { quality });
+        io.emit('skillCheckFail', { id: p.id, name: p.name, x: p.x, y: p.y, floor: p.floor });
+    }
+    if (gen.progress >= 100 && !gen.fixed) { gen.fixed = true; st.gens++; io.emit('genFixed', { name: gen.name }); }
+    p.skill = null;
+}
+
+function gameTick(players, traps, state, io, endGame) {
     const now = Date.now();
+    const map = state.currentMap;
+    const maniac = Object.values(players).find(p => p.role === 'maniac' && !p.offline);
 
     for (const id in players) {
         const p = players[id];
         if (p.offline) continue;
+        ensureStats(p);
         if (p.abilityCooldown > 0) p.abilityCooldown -= 33;
         if (p.stairCooldown > 0) p.stairCooldown -= 33;
 
-       // ЗРИТЕЛЬ: слежка + свободный полёт (WASD срывает слежку)
-        if (p.role === 'spectator') {
+        if (p.role === 'spectator' || p.role === 'escaped') {
             const k = p.keys;
             const moving = k['w'] || k['a'] || k['s'] || k['d'] || k['arrowup'] || k['arrowdown'] || k['arrowleft'] || k['arrowright'];
             if (p.spectateTargetId && moving) { p.spectateTargetId = null; io.to(id).emit('spectateFree', {}); }
             if (p.spectateTargetId) {
                 const t = players[p.spectateTargetId];
-                if (t && !t.offline && t.role !== 'spectator') { p.x = t.x; p.y = t.y; p.floor = t.floor || 1; }
+                if (t && !t.offline && t.role !== 'spectator' && t.role !== 'escaped') { p.x = t.x; p.y = t.y; p.floor = t.floor || 1; }
                 else p.spectateTargetId = null;
             } else {
                 let dx = 0, dy = 0;
@@ -28,27 +44,24 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
                 if (k['s'] || k['arrowdown']) dy += SPEC_SPEED;
                 if (k['a'] || k['arrowleft']) dx -= SPEC_SPEED;
                 if (k['d'] || k['arrowright']) dx += SPEC_SPEED;
-                p.x = Math.max(20, Math.min(currentMap.w - 20, p.x + dx));
-                p.y = Math.max(20, Math.min(currentMap.h - 20, p.y + dy));
+                p.x = Math.max(20, Math.min(map.w - 20, p.x + dx));
+                p.y = Math.max(20, Math.min(map.h - 20, p.y + dy));
             }
             continue;
         }
 
         if (p.role === 'student' && p.healthState === 'hooked') {
             p.hookTimer -= 33;
-            if (p.hookTimer <= 0) convertToFurry(p, currentMap, io);
+            if (p.hookTimer <= 0) convertToFurry(p, map, io);
             continue;
         }
-
         if (p.role === 'student' && p.healthState === 'carried') {
             const carrier = players[p.carriedBy];
-            if (carrier && !carrier.offline) {
-                p.x = carrier.x; p.y = carrier.y - 12; p.floor = carrier.floor;
-            } else { p.healthState = 'dying'; p.carriedBy = null; }
+            if (carrier && !carrier.offline) { p.x = carrier.x; p.y = carrier.y - 12; p.floor = carrier.floor; }
+            else { p.healthState = 'dying'; p.carriedBy = null; }
             continue;
         }
-
-        if (p.hiding) continue;
+        if (p.hiding) { p.skill = null; p.repairingGen = null; continue; }
 
         let curSpeed = p.baseSpeed;
         if (p.adminSpeed) curSpeed *= 2;
@@ -69,17 +82,14 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
         if (k['a'] || k['arrowleft']) dx -= curSpeed;
         if (k['d'] || k['arrowright']) dx += curSpeed;
         if (dx || dy) {
-            if (!collides(p.x + dx, p.y, p.floor, currentMap)) p.x += dx;
-            if (!collides(p.x, p.y + dy, p.floor, currentMap)) p.y += dy;
+            if (!collides(p.x + dx, p.y, p.floor, map)) p.x += dx;
+            if (!collides(p.x, p.y + dy, p.floor, map)) p.y += dy;
         }
 
-        if (p.stairCooldown <= 0 && currentMap.stairs) {
-            for (const st of currentMap.stairs) {
-                if ((st.floor || 1) === p.floor &&
-                    p.x > st.x && p.x < st.x + st.w &&
-                    p.y > st.y && p.y < st.y + st.h) {
-                    p.floor = st.targetFloor; p.x = st.targetX; p.y = st.targetY;
-                    p.stairCooldown = 1500;
+        if (p.stairCooldown <= 0 && map.stairs) {
+            for (const st of map.stairs) {
+                if ((st.floor || 1) === p.floor && p.x > st.x && p.x < st.x + st.w && p.y > st.y && p.y < st.y + st.h) {
+                    p.floor = st.targetFloor; p.x = st.targetX; p.y = st.targetY; p.stairCooldown = 1500;
                     io.to(id).emit('floorChanged', { floor: p.floor });
                     break;
                 }
@@ -93,54 +103,96 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
             }
         }
 
+        if (maniac && p.role === 'student' && (p.floor || 1) === (maniac.floor || 1)) {
+            const d = Math.hypot(maniac.x - p.x, maniac.y - p.y);
+            if (d < 220) { p.stats.chase += 33; maniac.stats.chase += 33; }
+        }
+
+        p.repairingGen = null;
         if (p.role === 'student' && k['e'] && (p.healthState === 'healthy' || p.healthState === 'injured')) {
             let didAction = false;
-            for (const otherId in players) {
-                const other = players[otherId];
-                if (otherId !== id && other.role === 'student' && other.healthState === 'hooked' && other.floor === p.floor) {
-                    if (Math.hypot(p.x - other.x, p.y - other.y) < INTERACT_RANGE) {
-                        other.unhookProgress += 2.2; didAction = true;
-                        if (other.unhookProgress >= 100) {
-                            other.unhookProgress = 0; other.healthState = 'injured';
-                            if (other.hookId !== null && currentMap.hooks[other.hookId]) currentMap.hooks[other.hookId].victimId = null;
-                            other.hookId = null;
-                            io.emit('playerUnhooked', { id: other.id, name: other.name, rescuer: p.name });
+            for (const oid in players) {
+                const o = players[oid];
+                if (oid !== id && o.role === 'student' && o.healthState === 'hooked' && o.floor === p.floor && Math.hypot(p.x - o.x, p.y - o.y) < C.INTERACT_RANGE) {
+                    o.unhookProgress += 2.2; didAction = true;
+                    if (o.unhookProgress >= 100) {
+                        o.unhookProgress = 0; o.healthState = 'injured';
+                        if (o.hookId !== null && map.hooks[o.hookId]) map.hooks[o.hookId].victimId = null;
+                        o.hookId = null; p.stats.unhooks++;
+                        io.emit('playerUnhooked', { id: o.id, name: o.name, rescuer: p.name });
+                    }
+                    break;
+                }
+            }
+            if (!didAction) {
+                for (const oid in players) {
+                    const o = players[oid];
+                    if (oid !== id && o.role === 'student' && (o.healthState === 'injured' || o.healthState === 'dying') && o.floor === p.floor && Math.hypot(p.x - o.x, p.y - o.y) < C.INTERACT_RANGE) {
+                        o.recoverProgress += 1.4; didAction = true;
+                        if (o.recoverProgress >= 100) {
+                            o.recoverProgress = 0;
+                            o.healthState = o.healthState === 'dying' ? 'injured' : 'healthy';
+                            p.stats.heals++;
+                            io.emit('playerHealed', { id: o.id, name: o.name });
                         }
                         break;
                     }
                 }
             }
-            if (!didAction) {
-                for (const otherId in players) {
-                    const other = players[otherId];
-                    if (otherId !== id && other.role === 'student' && (other.healthState === 'injured' || other.healthState === 'dying') && other.floor === p.floor) {
-                        if (Math.hypot(p.x - other.x, p.y - other.y) < INTERACT_RANGE) {
-                            other.recoverProgress += 1.4; didAction = true;
-                            if (other.recoverProgress >= 100) {
-                                other.recoverProgress = 0;
-                                other.healthState = other.healthState === 'dying' ? 'injured' : 'healthy';
-                                io.emit('playerHealed', { id: other.id, name: other.name });
-                            }
-                            break;
-                        }
+            if (!didAction && state.gatesPowered) {
+                for (const gate of (state.gates || [])) {
+                    if ((gate.floor || 1) !== p.floor || gate.open) continue;
+                    const gx = gate.x + gate.w / 2, gy = gate.y + gate.h / 2;
+                    if (Math.hypot(p.x - gx, p.y - gy) < C.GATE_RANGE) {
+                        gate.progress = Math.min(100, gate.progress + C.GATE_RATE);
+                        didAction = true;
+                        if (gate.progress >= 100) { gate.open = true; io.emit('gateOpened', { id: gate.id }); }
+                        break;
                     }
                 }
             }
             if (!didAction) {
                 const cls = STUDENT_CLASSES[p.studentClass] || STUDENT_CLASSES.botan;
-                const rate = REPAIR_RATE * (cls.repairBonus || 1.0);
-                for (const g of currentMap.generators) {
-                    if (!g.fixed && (g.floor || 1) === p.floor && Math.hypot(p.x - (g.x + g.w / 2), p.y - (g.y + g.h / 2)) < REPAIR_RANGE) {
+                const rate = C.REPAIR_RATE * (cls.repairBonus || 1.0);
+                for (const g of map.generators) {
+                    if (!g.fixed && (g.floor || 1) === p.floor && Math.hypot(p.x - (g.x + g.w / 2), p.y - (g.y + g.h / 2)) < C.REPAIR_RANGE) {
                         g.progress = Math.min(100, g.progress + rate);
-                        if (g.progress >= 100) { g.fixed = true; io.emit('genFixed', { name: g.name }); }
+                        p.repairingGen = g.id;
+                        if (g.progress >= 100) { g.fixed = true; p.stats.gens++; io.emit('genFixed', { name: g.name }); }
                         break;
                     }
                 }
             }
         }
+
+        if (p.role === 'student') {
+            if (p.repairingGen !== null && !p.skill && now > (p.skillNext || 0)) {
+                const zoneStart = R(0.15, 0.8);
+                p.skill = { id: now + Math.random(), genId: p.repairingGen, start: now, deadline: now + C.SKILL_DURATION, zoneStart, goodWidth: C.SKILL_GOOD_WIDTH, greatWidth: C.SKILL_GREAT_WIDTH };
+                p.skillNext = now + R(C.SKILL_MIN_INTERVAL, C.SKILL_MAX_INTERVAL);
+                io.to(id).emit('skillCheck', { id: p.skill.id, duration: C.SKILL_DURATION, zoneStart, goodWidth: C.SKILL_GOOD_WIDTH, greatWidth: C.SKILL_GREAT_WIDTH });
+            }
+            if (p.skill && p.repairingGen !== p.skill.genId) { p.skill = null; io.to(id).emit('skillCheckCancel', {}); }
+            if (p.skill && now > p.skill.deadline) {
+                const gen = map.generators.find(g => g.id === p.skill.genId);
+                if (gen) applySkill(p, gen, 'miss', io); else p.skill = null;
+            }
+            if (state.gatesPowered) {
+                for (const gate of (state.gates || [])) {
+                    if (!gate.open || (gate.floor || 1) !== p.floor) continue;
+                    if (p.x > gate.x - 6 && p.x < gate.x + gate.w + 6 && p.y > gate.y - 6 && p.y < gate.y + gate.h + 6) { escapePlayer(p, io); break; }
+                }
+            }
+        }
     }
-    io.emit('state', { players, generators: currentMap.generators, hooks: currentMap.hooks, traps });
-    checkWin(gameState, currentMap, players, endGame);
+
+    if (!state.gatesPowered && map.generators.every(g => g.fixed)) {
+        state.gatesPowered = true;
+        io.emit('gatesPowered', {});
+    }
+
+    io.emit('state', { players, generators: map.generators, hooks: map.hooks, traps, gates: state.gates, gatesPowered: state.gatesPowered });
+    checkWin(state.gameState, state, players, endGame);
 }
 
 module.exports = gameTick;

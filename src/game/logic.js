@@ -16,6 +16,12 @@ function initMapObjects(map) {
     for (const g of map.generators) { g.progress = 0; g.fixed = false; }
     for (const l of map.lockers) l.occupiedBy = null;
     for (const h of map.hooks) h.victimId = null;
+    for (const gate of (map.gates || [])) { gate.progress = 0; gate.open = false; }
+}
+
+function ensureStats(p) {
+    if (!p.stats) p.stats = { gens: 0, heals: 0, unhooks: 0, escapes: 0, hooks: 0, downs: 0, skillGreat: 0, skillGood: 0, skillMiss: 0, chase: 0 };
+    return p.stats;
 }
 
 function resetStudentState(p) {
@@ -32,6 +38,9 @@ function resetStudentState(p) {
     p.carriedBy = null;
     p.hookId = null;
     p.stairCooldown = 0;
+    p.skill = null;
+    p.skillNext = 0;
+    p.repairingGen = null;
 }
 
 function applyManiacClass(p) {
@@ -44,9 +53,7 @@ function applyManiacClass(p) {
 }
 
 function convertToFurry(p, currentMap, io) {
-    if (p.hookId !== null && currentMap.hooks[p.hookId]) {
-        currentMap.hooks[p.hookId].victimId = null;
-    }
+    if (p.hookId !== null && currentMap.hooks[p.hookId]) currentMap.hooks[p.hookId].victimId = null;
     p.role = 'furry';
     p.color = '#e67e22';
     p.healthState = 'healthy';
@@ -57,22 +64,21 @@ function convertToFurry(p, currentMap, io) {
     io.emit('converted', { id: p.id, name: p.name });
 }
 
-function checkWin(gameState, currentMap, players, endGame) {
-    if (gameState !== 'playing') return;
-    const activeStudents = Object.values(players).filter(p => p.role === 'student' && !p.offline);
-    const bad = Object.values(players).filter(p => (p.role === 'maniac' || p.role === 'furry') && !p.offline);
-    if (currentMap.generators.every(g => g.fixed) && activeStudents.length > 0) {
-        endGame('survivors');
-    } else if (activeStudents.length === 0 && bad.length > 0) {
-        endGame('maniac');
-    }
+function escapePlayer(p, io) {
+    if (p.hidingIn) p.hidingIn.occupiedBy = null;
+    if (p.hookId !== null) p.hookId = null;
+    p.hiding = false; p.hidingIn = null; p.carriedBy = null;
+    p.role = 'escaped';
+    p.spectateTargetId = null;
+    ensureStats(p).escapes++;
+    io.emit('playerEscaped', { id: p.id, name: p.name });
 }
 
-module.exports = {
-    collides,
-    initMapObjects,
-    resetStudentState,
-    applyManiacClass,
-    convertToFurry,
-    checkWin
-};
+function checkWin(gameState, state, players, endGame) {
+    if (gameState !== 'playing') return;
+    const active = Object.values(players).filter(p => p.role === 'student' && !p.offline);
+    const escaped = Object.values(players).filter(p => p.role === 'escaped' && !p.offline);
+    if (active.length === 0) endGame(escaped.length > 0 ? 'survivors' : 'maniac');
+}
+
+module.exports = { collides, initMapObjects, ensureStats, resetStudentState, applyManiacClass, convertToFurry, escapePlayer, checkWin };

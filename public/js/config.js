@@ -1,5 +1,5 @@
 export const MINI_W = 200, MINI_H = 150;
-export const HIDE_RANGE = 90, CHECK_RANGE = 80;
+export const HIDE_RANGE = 90, CHECK_RANGE = 80, GATE_RANGE = 90;
 export const CHAT_LIFETIME = 8000;
 
 export const CODE_TO_KEY = {

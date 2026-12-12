@@ -1,16 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const { MANIAC_CLASSES, STUDENT_CLASSES } = require('../game/classes');
-const { initMapObjects, resetStudentState, applyManiacClass, collides, convertToFurry } = require('../game/logic');
-const { INTERACT_RANGE, CHECK_RANGE, HIDE_RANGE, ATTACK_RANGE, HOOK_MAX_TIME, CHAT_RADIUS } = require('../config/constants');
+const { initMapObjects, resetStudentState, applyManiacClass, collides, convertToFurry, ensureStats } = require('../game/logic');
+const C = require('../config/constants');
 
 const PASSWORD_FILE = path.join(__dirname, '..', '..', 'admin_password.txt');
-function readAdminPassword() {
-    try { return fs.readFileSync(PASSWORD_FILE, 'utf8').trim(); }
-    catch (e) { return 'ILoveMLP'; }
-}
+function readAdminPassword() { try { return fs.readFileSync(PASSWORD_FILE, 'utf8').trim(); } catch (e) { return 'ILoveMLP'; } }
 
 function setupSocketHandlers(io, players, traps, state) {
+    function maxFloor() { return state.currentMap.floors || 2; }
     function removePlayerCompletely(targetId) {
         const p = players[targetId];
         if (!p) return;
@@ -25,16 +23,14 @@ function setupSocketHandlers(io, players, traps, state) {
         io.emit('playerDisconnected', targetId);
         io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey });
     }
-
     function transferHostTo(newHostId) {
         if (!players[newHostId]) return;
         for (const id in players) players[id].isHost = (id === newHostId);
         state.hostId = newHostId;
         io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey });
     }
-
     function cycleSpectateTarget(p) {
-        const cands = Object.values(players).filter(x => !x.offline && x.role !== 'spectator');
+        const cands = Object.values(players).filter(x => !x.offline && x.role !== 'spectator' && x.role !== 'escaped');
         if (!cands.length) { p.spectateTargetId = null; return; }
         const idx = cands.findIndex(x => x.id === p.spectateTargetId);
         const next = cands[(idx + 1) % cands.length];
@@ -49,17 +45,16 @@ function setupSocketHandlers(io, players, traps, state) {
             const colors = ['#2ecc71', '#3498db', '#f1c40f', '#9b59b6', '#1abc9c', '#e84393'];
             const isSpectator = state.gameState === 'playing';
             players[socket.id] = {
-                id: socket.id,
-                x: 150, y: 150, floor: 1, angle: 0,
+                id: socket.id, x: 150, y: 150, floor: 1, angle: 0,
                 role: isSpectator ? 'spectator' : 'student',
                 name: (name || 'Студент').slice(0, 15),
                 color: colors[Object.keys(players).length % colors.length],
                 keys: {}, alive: true, offline: false, hiding: false, hidingIn: null,
-                maniacClass: 'furry', studentClass: 'botan', abilityCooldown: 0,
-                spectateTargetId: null
+                maniacClass: 'furry', studentClass: 'botan', abilityCooldown: 0, spectateTargetId: null
             };
+            ensureStats(players[socket.id]);
             if (isSpectator) {
-                const cands = Object.values(players).filter(x => !x.offline && x.role !== 'spectator');
+                const cands = Object.values(players).filter(x => !x.offline && x.role !== 'spectator' && x.role !== 'escaped');
                 if (cands.length) players[socket.id].spectateTargetId = cands[0].id;
                 socket.emit('spectateInfo', {});
             } else resetStudentState(players[socket.id]);
@@ -67,6 +62,7 @@ function setupSocketHandlers(io, players, traps, state) {
             socket.emit('init', {
                 map: { key: state.currentMapKey, ...state.currentMap },
                 players, gameState: state.gameState, hostId: state.hostId,
+                gates: state.gates, gatesPowered: state.gatesPowered,
                 maniacClasses: MANIAC_CLASSES, studentClasses: STUDENT_CLASSES
             });
             socket.broadcast.emit('newPlayer', players[socket.id]);
@@ -79,6 +75,8 @@ function setupSocketHandlers(io, players, traps, state) {
                 state.currentMapKey = mapKey;
                 state.currentMap = JSON.parse(JSON.stringify(state.MAPS[mapKey]));
                 initMapObjects(state.currentMap);
+                state.gates = state.currentMap.gates;
+                state.gatesPowered = false;
                 io.emit('mapChanged', { mapKey, map: state.currentMap });
                 io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey });
             }
@@ -86,47 +84,35 @@ function setupSocketHandlers(io, players, traps, state) {
 
         socket.on('setManiacClass', ({ targetId, maniacClass }) => {
             if (socket.id !== state.hostId || state.gameState !== 'lobby') return;
-            if (players[targetId] && MANIAC_CLASSES[maniacClass]) {
-                players[targetId].maniacClass = maniacClass;
-                io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey });
-            }
+            if (players[targetId] && MANIAC_CLASSES[maniacClass]) { players[targetId].maniacClass = maniacClass; io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey }); }
         });
-
         socket.on('setStudentClass', ({ studentClass }) => {
-            if (players[socket.id] && STUDENT_CLASSES[studentClass]) {
-                players[socket.id].studentClass = studentClass;
-                io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey });
-            }
+            if (players[socket.id] && STUDENT_CLASSES[studentClass]) { players[socket.id].studentClass = studentClass; io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey }); }
         });
-
         socket.on('assignRole', ({ targetId, role }) => {
             if (socket.id !== state.hostId || state.gameState !== 'lobby') return;
             if (players[targetId] && ['maniac', 'student', 'spectator'].includes(role)) {
-                players[targetId].role = role;
-                players[targetId].spectateTargetId = null;
+                players[targetId].role = role; players[targetId].spectateTargetId = null;
                 if (role === 'maniac') applyManiacClass(players[targetId]);
                 else if (role === 'student') resetStudentState(players[targetId]);
                 io.emit('lobbyUpdate', { players, hostId: state.hostId, mapKey: state.currentMapKey });
             }
         });
-
         socket.on('transferHost', (targetId) => {
             if (socket.id !== state.hostId && !socket.isAdmin) return;
             if (!players[targetId]) return;
             transferHostTo(targetId);
             io.emit('hostTransferred', { name: players[targetId].name });
         });
-
         socket.on('kickPlayer', (targetId) => {
             if (socket.id !== state.hostId && !socket.isAdmin) return;
             if (!players[targetId] || targetId === socket.id) return;
             const kickedName = players[targetId].name;
-            const targetSocket = io.sockets.sockets.get(targetId);
-            if (targetSocket) { targetSocket.emit('kicked', 'Вы были кикнуты хостом из комнаты.'); targetSocket.disconnect(true); }
+            const ts = io.sockets.sockets.get(targetId);
+            if (ts) { ts.emit('kicked', 'Вы были кикнуты хостом из комнаты.'); ts.disconnect(true); }
             removePlayerCompletely(targetId);
             io.emit('playerKickedMsg', { name: kickedName });
         });
-
         socket.on('adminAuth', (password) => {
             if (password === readAdminPassword()) { socket.isAdmin = true; socket.emit('adminAuthResult', { ok: true }); }
             else socket.emit('adminAuthResult', { ok: false });
@@ -141,37 +127,31 @@ function setupSocketHandlers(io, players, traps, state) {
                 case 'transferHost': if (target) transferHostTo(target.id); break;
                 case 'kick':
                     if (target && target.id !== socket.id) {
-                        const tSock = io.sockets.sockets.get(target.id);
-                        if (tSock) { tSock.emit('kicked', 'Вы были исключены администратором.'); tSock.disconnect(true); }
+                        const ts = io.sockets.sockets.get(target.id);
+                        if (ts) { ts.emit('kicked', 'Вы были исключены администратором.'); ts.disconnect(true); }
                         removePlayerCompletely(target.id);
                     }
                     break;
-                case 'speedBoost':
-                    if (me) { me.adminSpeed = !me.adminSpeed; me.speed = me.adminSpeed ? me.baseSpeed * 2 : me.baseSpeed; socket.emit('adminNotify', me.adminSpeed ? '⚡ Супер-скорость ВКЛ' : '🐢 Скорость нормальная'); }
-                    break;
+                case 'speedBoost': if (me) { me.adminSpeed = !me.adminSpeed; me.speed = me.adminSpeed ? me.baseSpeed * 2 : me.baseSpeed; socket.emit('adminNotify', me.adminSpeed ? '⚡ Супер-скорость ВКЛ' : '🐢 Скорость нормальная'); } break;
                 case 'resetCooldown': if (me) { me.abilityCooldown = 0; me.attackCooldown = 0; socket.emit('adminNotify', '❄️ Кулдауны сброшены'); } break;
-                case 'setFloor': if (me && (value === 1 || value === 2)) { me.floor = value; socket.emit('adminNotify', `🪜 Переход на ${value}-й этаж`); } break;
+                case 'setFloor':
+                    if (me && Number.isInteger(value) && value >= 1 && value <= maxFloor()) { me.floor = value; socket.emit('adminNotify', `🪜 Переход на ${value}-й этаж`); }
+                    break;
                 case 'tpToPlayer': if (me && target) { me.x = target.x; me.y = target.y; me.floor = target.floor || 1; socket.emit('adminNotify', `🌀 Телепорт к ${target.name}`); } break;
                 case 'tpPlayerToMe': if (me && target) { target.x = me.x; target.y = me.y; target.floor = me.floor || 1; socket.emit('adminNotify', `🧲 ${target.name} притянут к вам`); } break;
                 case 'fixAllGens':
-                    if (state.currentMap && state.currentMap.generators) {
-                        for (const g of state.currentMap.generators) { g.progress = 100; g.fixed = true; }
-                        io.emit('genFixed', { name: 'Все генераторы (Админ)' });
-                    }
+                    if (state.currentMap) { for (const g of state.currentMap.generators) { g.progress = 100; g.fixed = true; } io.emit('genFixed', { name: 'Все генераторы (Админ)' }); }
                     break;
                 case 'healPlayer':
                     if (target) {
                         if (target.hookId !== null && state.currentMap.hooks[target.hookId]) state.currentMap.hooks[target.hookId].victimId = null;
                         target.hookId = null; target.carriedBy = null; target.hiding = false;
-                        target.healthState = 'healthy'; target.recoverProgress = 0; target.unhookProgress = 0; target.hookTimer = HOOK_MAX_TIME;
+                        target.healthState = 'healthy'; target.recoverProgress = 0; target.unhookProgress = 0; target.hookTimer = C.HOOK_MAX_TIME;
                         io.emit('playerHealed', { id: target.id, name: target.name });
                     }
                     break;
                 case 'downPlayer':
-                    if (target && target.role === 'student') {
-                        target.healthState = 'dying'; target.recoverProgress = 0;
-                        io.emit('playerHit', { id: target.id, state: 'dying', x: target.x, y: target.y, floor: target.floor });
-                    }
+                    if (target && target.role === 'student') { target.healthState = 'dying'; target.recoverProgress = 0; io.emit('playerHit', { id: target.id, state: 'dying', x: target.x, y: target.y, floor: target.floor }); }
                     break;
                 case 'convertPlayer': if (target && target.role === 'student') convertToFurry(target, state.currentMap, io); break;
                 case 'setRoleNow':
@@ -184,11 +164,7 @@ function setupSocketHandlers(io, players, traps, state) {
                     }
                     break;
                 case 'forceWin':
-                    if (state.gameState === 'playing' && (value === 'survivors' || value === 'maniac')) {
-                        state.gameState = 'gameover';
-                        io.emit('gameOver', { winner: value });
-                        setTimeout(() => { state.gameState = 'lobby'; io.emit('backToLobby', { players, hostId: state.hostId, mapKey: state.currentMapKey }); }, 10000);
-                    }
+                    if (state.gameState === 'playing' && (value === 'survivors' || value === 'maniac')) { state.gameState = 'gameover'; io.emit('gameOver', { winner: value }); setTimeout(() => { state.gameState = 'lobby'; io.emit('backToLobby', { players, hostId: state.hostId, mapKey: state.currentMapKey }); }, 10000); }
                     break;
                 case 'backToLobby': state.gameState = 'lobby'; io.emit('backToLobby', { players, hostId: state.hostId, mapKey: state.currentMapKey }); break;
             }
@@ -198,21 +174,38 @@ function setupSocketHandlers(io, players, traps, state) {
             if (socket.id !== state.hostId || state.gameState !== 'lobby') return;
             traps.length = 0;
             initMapObjects(state.currentMap);
+            state.gates = state.currentMap.gates;
+            state.gatesPowered = false;
             for (const id in players) {
                 const p = players[id];
-                if (p.role === 'spectator') p.role = 'student';
+                if (p.role === 'spectator' || p.role === 'escaped') p.role = 'student';
                 const s = state.currentMap.spawns[Math.floor(Math.random() * state.currentMap.spawns.length)];
                 p.x = s.x; p.y = s.y; p.floor = s.floor || 1;
                 p.hiding = false; p.hidingIn = null; p.keys = {}; p.abilityCooldown = 0;
                 p.adminSpeed = false; p.spectateTargetId = null;
-                if (p.role === 'maniac') applyManiacClass(p);
-                else resetStudentState(p);
+                p.stats = { gens: 0, heals: 0, unhooks: 0, escapes: 0, hooks: 0, downs: 0, skillGreat: 0, skillGood: 0, skillMiss: 0, chase: 0 };
+                if (p.role === 'maniac') applyManiacClass(p); else resetStudentState(p);
             }
             state.gameState = 'playing';
-            io.emit('gameStart', { players, generators: state.currentMap.generators, hooks: state.currentMap.hooks, traps });
+            io.emit('gameStart', { players, generators: state.currentMap.generators, hooks: state.currentMap.hooks, traps, gates: state.gates, gatesPowered: false });
         });
 
         socket.on('mouseMove', (angle) => { if (players[socket.id]) players[socket.id].angle = angle; });
+
+        socket.on('skillCheckResult', ({ id, quality }) => {
+            const p = players[socket.id];
+            if (!p || !p.skill || p.skill.id !== id) return;
+            const gen = state.currentMap.generators.find(g => g.id === p.skill.genId);
+            if (!gen) { p.skill = null; return; }
+            const q = ['great', 'good', 'miss'].includes(quality) ? quality : 'miss';
+            const st = ensureStats(p);
+            if (q === 'great') { gen.progress = Math.min(100, gen.progress + C.SKILL_GREAT_BONUS); st.skillGreat++; }
+            else if (q === 'good') { gen.progress = Math.min(100, gen.progress + C.SKILL_GOOD_BONUS); st.skillGood++; }
+            else { gen.progress = Math.max(0, gen.progress - C.SKILL_MISS_PENALTY); st.skillMiss++; io.emit('skillCheckFail', { id: p.id, name: p.name, x: p.x, y: p.y, floor: p.floor }); }
+            io.to(p.id).emit('skillCheckFeedback', { quality: q });
+            if (gen.progress >= 100 && !gen.fixed) { gen.fixed = true; st.gens++; io.emit('genFixed', { name: gen.name }); }
+            p.skill = null;
+        });
 
         socket.on('attack', () => {
             const p = players[socket.id];
@@ -228,9 +221,9 @@ function setupSocketHandlers(io, players, traps, state) {
                 if (target.hiding || target.healthState === 'hooked' || target.healthState === 'carried') continue;
                 if (target.floor !== p.floor) continue;
                 const d = Math.hypot(target.x - p.x, target.y - p.y);
-                if (d <= ATTACK_RANGE) {
-                    const angleToTarget = Math.atan2(target.y - p.y, target.x - p.x);
-                    let diff = Math.abs(angleToTarget - p.angle);
+                if (d <= C.ATTACK_RANGE) {
+                    const a2t = Math.atan2(target.y - p.y, target.x - p.x);
+                    let diff = Math.abs(a2t - p.angle);
                     if (diff > Math.PI) diff = 2 * Math.PI - diff;
                     if (diff <= 1.25) {
                         p.wipeUntil = now + 2000; p.attackCooldown = now + 2200;
@@ -238,7 +231,7 @@ function setupSocketHandlers(io, players, traps, state) {
                             target.healthState = 'injured'; target.boostUntil = now + 2200;
                             io.emit('playerHit', { id: target.id, state: 'injured', x: target.x, y: target.y, floor: target.floor });
                         } else if (target.healthState === 'injured') {
-                            target.healthState = 'dying'; target.recoverProgress = 0;
+                            target.healthState = 'dying'; target.recoverProgress = 0; p.stats.downs++;
                             io.emit('playerHit', { id: target.id, state: 'dying', x: target.x, y: target.y, floor: target.floor });
                         }
                         break;
@@ -250,16 +243,13 @@ function setupSocketHandlers(io, players, traps, state) {
         socket.on('keyDown', (k) => {
             if (!players[socket.id]) return;
             const p = players[socket.id];
-
-            if (p.role === 'spectator') {
-                if (k === '1') { p.floor = 1; p.spectateTargetId = null; }
-                else if (k === '2') { p.floor = 2; p.spectateTargetId = null; }
+            if (p.role === 'spectator' || p.role === 'escaped') {
+                if (/^[1-5]$/.test(k) && +k <= maxFloor()) { p.floor = +k; p.spectateTargetId = null; }
                 else if (k === 'space') cycleSpectateTarget(p);
                 else if (k === 'c') { p.spectateTargetId = null; io.to(socket.id).emit('spectateFree', {}); }
                 else p.keys[k] = true;
                 return;
             }
-
             if (k === 'q' && p.role === 'student' && (p.healthState === 'healthy' || p.healthState === 'injured')) {
                 if (p.hiding) {
                     if (p.hidingIn) p.hidingIn.occupiedBy = null;
@@ -270,7 +260,7 @@ function setupSocketHandlers(io, players, traps, state) {
                     for (const locker of state.currentMap.lockers) {
                         if ((locker.floor || 1) !== p.floor) continue;
                         const lx = locker.x + locker.w / 2, ly = locker.y + locker.h / 2;
-                        if (Math.hypot(p.x - lx, p.y - ly) < HIDE_RANGE) {
+                        if (Math.hypot(p.x - lx, p.y - ly) < C.HIDE_RANGE) {
                             if (locker.occupiedBy && locker.occupiedBy !== socket.id) { io.to(socket.id).emit('lockerBusy'); found = true; break; }
                             p.hiding = true; p.hidingIn = locker; locker.occupiedBy = socket.id; p.keys = {};
                             io.emit('playerHide', { id: socket.id, locker }); found = true; break;
@@ -280,18 +270,18 @@ function setupSocketHandlers(io, players, traps, state) {
                 }
                 return;
             }
-
             if (k === 'e' && p.role === 'maniac') {
                 if (p.carryingId) {
                     const victim = players[p.carryingId];
                     let hooked = false;
                     for (const hook of state.currentMap.hooks) {
                         if ((hook.floor || 1) !== p.floor || hook.victimId) continue;
-                        if (Math.hypot(p.x - hook.x, p.y - hook.y) < INTERACT_RANGE) {
+                        if (Math.hypot(p.x - hook.x, p.y - hook.y) < C.INTERACT_RANGE) {
                             if (victim) {
                                 hook.victimId = victim.id; victim.healthState = 'hooked'; victim.carriedBy = null;
                                 victim.hookId = hook.id; victim.x = hook.x; victim.y = hook.y + 10; victim.hookCount += 1;
-                                if (victim.hookCount === 2) victim.hookTimer = Math.min(victim.hookTimer, HOOK_MAX_TIME / 2);
+                                p.stats.hooks++;
+                                if (victim.hookCount === 2) victim.hookTimer = Math.min(victim.hookTimer, C.HOOK_MAX_TIME / 2);
                                 if (victim.hookCount >= 3) convertToFurry(victim, state.currentMap, io);
                                 else io.emit('playerHooked', { id: victim.id, name: victim.name, hookCount: victim.hookCount });
                             }
@@ -304,18 +294,16 @@ function setupSocketHandlers(io, players, traps, state) {
                 }
                 for (const id in players) {
                     const target = players[id];
-                    if (target.role === 'student' && target.healthState === 'dying' && target.floor === p.floor) {
-                        if (Math.hypot(p.x - target.x, p.y - target.y) < INTERACT_RANGE) {
-                            p.carryingId = target.id; target.healthState = 'carried'; target.carriedBy = socket.id;
-                            io.emit('playerCarried', { id: target.id, name: target.name });
-                            return;
-                        }
+                    if (target.role === 'student' && target.healthState === 'dying' && target.floor === p.floor && Math.hypot(p.x - target.x, p.y - target.y) < C.INTERACT_RANGE) {
+                        p.carryingId = target.id; target.healthState = 'carried'; target.carriedBy = socket.id;
+                        io.emit('playerCarried', { id: target.id, name: target.name });
+                        return;
                     }
                 }
                 for (const locker of state.currentMap.lockers) {
                     if ((locker.floor || 1) !== p.floor) continue;
                     const lx = locker.x + locker.w / 2, ly = locker.y + locker.h / 2;
-                    if (Math.hypot(p.x - lx, p.y - ly) < CHECK_RANGE) {
+                    if (Math.hypot(p.x - lx, p.y - ly) < C.CHECK_RANGE) {
                         if (locker.occupiedBy) {
                             const other = players[locker.occupiedBy];
                             if (other && other.role === 'student') {
@@ -330,29 +318,22 @@ function setupSocketHandlers(io, players, traps, state) {
                 }
                 return;
             }
-
             if (k === 'f' && p.role === 'maniac' && p.abilityCooldown <= 0) {
                 const cls = MANIAC_CLASSES[p.maniacClass] || MANIAC_CLASSES.furry;
-                if (p.maniacClass === 'dean') {
-                    io.emit('deanVision', { duration: 3000 }); p.abilityCooldown = cls.cooldown;
-                    io.to(socket.id).emit('abilityUsed', { name: 'Рентген Декана' });
-                } else if (p.maniacClass === 'pe_teacher') {
+                if (p.maniacClass === 'dean') { io.emit('deanVision', { duration: 3000 }); p.abilityCooldown = cls.cooldown; io.to(socket.id).emit('abilityUsed', { name: 'Рентген Декана' }); }
+                else if (p.maniacClass === 'pe_teacher') {
                     const dx = Math.cos(p.angle), dy = Math.sin(p.angle);
                     for (let step = 0; step < 200; step += 20) {
                         const nx = p.x + dx * 20, ny = p.y + dy * 20;
                         if (!collides(nx, ny, p.floor, state.currentMap)) { p.x = nx; p.y = ny; } else break;
                     }
-                    p.abilityCooldown = cls.cooldown;
-                    io.to(socket.id).emit('abilityUsed', { name: 'Рывок Физрука' });
+                    p.abilityCooldown = cls.cooldown; io.to(socket.id).emit('abilityUsed', { name: 'Рывок Физрука' });
                 } else if (p.maniacClass === 'professor') {
-                    traps.push({ x: p.x, y: p.y, floor: p.floor, active: true });
-                    p.abilityCooldown = cls.cooldown;
-                    io.emit('trapPlaced', { x: p.x, y: p.y, floor: p.floor });
-                    io.to(socket.id).emit('abilityUsed', { name: 'Ловушка Профессора' });
+                    traps.push({ x: p.x, y: p.y, floor: p.floor, active: true }); p.abilityCooldown = cls.cooldown;
+                    io.emit('trapPlaced', { x: p.x, y: p.y, floor: p.floor }); io.to(socket.id).emit('abilityUsed', { name: 'Ловушка Профессора' });
                 }
                 return;
             }
-
             p.keys[k] = true;
         });
 
@@ -367,11 +348,11 @@ function setupSocketHandlers(io, players, traps, state) {
             for (const id in players) {
                 const p = players[id];
                 if (p.offline || p.hiding) continue;
-                if (sender.role === 'spectator') { if (p.role === 'spectator') io.to(id).emit('chatMessage', message); continue; }
-                if (p.role === 'spectator') continue;
+                if (sender.role === 'spectator' || sender.role === 'escaped') { if (p.role === 'spectator' || p.role === 'escaped') io.to(id).emit('chatMessage', message); continue; }
+                if (p.role === 'spectator' || p.role === 'escaped') continue;
                 if (p.floor !== sender.floor) continue;
                 if (id === socket.id) socket.emit('chatMessage', message);
-                else if (Math.hypot(p.x - sender.x, p.y - sender.y) <= CHAT_RADIUS) io.to(id).emit('chatMessage', message);
+                else if (Math.hypot(p.x - sender.x, p.y - sender.y) <= C.CHAT_RADIUS) io.to(id).emit('chatMessage', message);
             }
         });
 

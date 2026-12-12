@@ -1,7 +1,8 @@
 export const S = {
     socket: null, myId: null, joinedName: null,
     players: {}, map: null,
-    generators: [], lockers: [], hooks: [], traps: [],
+    generators: [], lockers: [], hooks: [], traps: [], gates: [],
+    gatesPowered: false,
     MAP_W: 2400, MAP_H: 1800,
     gameState: 'lobby', hostId: null, currentMapKey: 'campus',
     maniacClasses: {}, studentClasses: {},
@@ -11,6 +12,7 @@ export const S = {
     deanVisionActive: false, deanVisionTimer: 0,
     isAdmin: false, adminWallhack: false, spectateName: '',
     particles: [], bloodDecals: [], slashes: [], chatHistory: [],
+    skillPending: null, scoreboard: null,
     flashMsg: '', flashT: 0,
     mousePos: { x: 0, y: 0 },
     fogCanvas: null, fogCtx: null,
@@ -19,3 +21,4 @@ export const S = {
 
 export function me() { return S.players[S.myId]; }
 export function flash(m) { S.flashMsg = m; S.flashT = 140; }
+export function isWatcher() { const m = me(); return !!(m && (m.role === 'spectator' || m.role === 'escaped')); }

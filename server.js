@@ -10,30 +10,45 @@ const { app, server, io } = createServer();
 const players = {};
 const traps = [];
 const state = {
-    gameState: 'lobby',
-    hostId: null,
-    gameOverTimer: null,
+    gameState: 'lobby', hostId: null, gameOverTimer: null,
     currentMapKey: 'campus',
     currentMap: JSON.parse(JSON.stringify(MAPS.campus)),
-    MAPS
+    MAPS,
+    gates: [], gatesPowered: false
 };
 
 initMapObjects(state.currentMap);
+state.gates = state.currentMap.gates;
 setupSocketHandlers(io, players, traps, state);
+
+function buildScoreboard(winner) {
+    const rows = Object.values(players).filter(p => p.role !== 'spectator').map(p => {
+        const s = p.stats || {};
+        const isBad = p.role === 'maniac' || p.role === 'furry';
+        const score = isBad
+            ? (s.hooks || 0) * 100 + (s.downs || 0) * 60 + Math.round((s.chase || 0) / 1000) * 2
+            : (s.gens || 0) * 100 + (s.heals || 0) * 60 + (s.unhooks || 0) * 80 + (s.escapes || 0) * 150 + (s.skillGreat || 0) * 20 + (s.skillGood || 0) * 8 - (s.skillMiss || 0) * 10;
+        return { name: p.name, color: p.color, role: p.role, stats: s, score };
+    }).sort((a, b) => b.score - a.score);
+    return { winner, mvp: rows.length ? rows[0].name : null, rows };
+}
 
 function endGame(winner) {
     state.gameState = 'gameover';
+    io.emit('scoreboard', buildScoreboard(winner));
     io.emit('gameOver', { winner });
     if (state.gameOverTimer) clearTimeout(state.gameOverTimer);
-    state.gameOverTimer = setTimeout(resetToLobby, 10000);
+    state.gameOverTimer = setTimeout(resetToLobby, 12000);
 }
 
 function resetToLobby() {
     traps.length = 0;
     initMapObjects(state.currentMap);
+    state.gates = state.currentMap.gates;
+    state.gatesPowered = false;
     for (const id in players) {
         const p = players[id];
-        if (p.role === 'furry' || p.role === 'spectator') p.role = 'student';
+        if (p.role === 'furry' || p.role === 'spectator' || p.role === 'escaped') p.role = 'student';
         p.spectateTargetId = null;
         resetStudentState(p);
         const s = state.currentMap.spawns[Math.floor(Math.random() * state.currentMap.spawns.length)];
@@ -46,9 +61,7 @@ function resetToLobby() {
 }
 
 setInterval(() => {
-    if (state.gameState === 'playing') {
-        gameTick(players, traps, state.currentMap, io, endGame, state.gameState);
-    }
+    if (state.gameState === 'playing') gameTick(players, traps, state, io, endGame);
 }, 1000 / TICK_RATE);
 
 server.listen(PORT, () => {
