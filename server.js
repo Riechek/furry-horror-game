@@ -1,7 +1,7 @@
 const { createServer, getIPs } = require('./src/network/server');
 const setupSocketHandlers = require('./src/network/socket');
 const gameTick = require('./src/game/loop');
-const { initMapObjects } = require('./src/game/logic');
+const { initMapObjects, resetStudentState } = require('./src/game/logic');
 const MAPS = require('./src/config/maps');
 const { PORT, TICK_RATE } = require('./src/config/constants');
 
@@ -19,7 +19,6 @@ const state = {
 };
 
 initMapObjects(state.currentMap);
-
 setupSocketHandlers(io, players, traps, state);
 
 function endGame(winner) {
@@ -34,8 +33,8 @@ function resetToLobby() {
     initMapObjects(state.currentMap);
     for (const id in players) {
         const p = players[id];
-        if (p.role === 'furry') p.role = 'student';
-        const { resetStudentState } = require('./src/game/logic');
+        if (p.role === 'furry' || p.role === 'spectator') p.role = 'student';
+        p.spectateTargetId = null;
         resetStudentState(p);
         const s = state.currentMap.spawns[Math.floor(Math.random() * state.currentMap.spawns.length)];
         p.x = s.x; p.y = s.y; p.floor = s.floor || 1;
@@ -54,7 +53,7 @@ setInterval(() => {
 
 server.listen(PORT, () => {
     console.log('\n========================================');
-    console.log('✅ СЕРВЕР v1.0.0 ЗАПУЩЕН');
+    console.log('✅ СЕРВЕР V1.0.1 ЗАПУЩЕН');
     console.log(`🌐 Локально:        http://localhost:${PORT}`);
     getIPs().forEach(ip => console.log(`📱 Для друзей:      http://${ip}:${PORT}`));
     console.log('========================================\n');

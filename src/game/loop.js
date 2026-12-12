@@ -2,6 +2,8 @@ const { STUDENT_CLASSES } = require('./classes');
 const { collides, convertToFurry, checkWin } = require('./logic');
 const { REPAIR_RANGE, REPAIR_RATE, INTERACT_RANGE } = require('../config/constants');
 
+const SPEC_SPEED = 6.5;
+
 function gameTick(players, traps, currentMap, io, endGame, gameState) {
     const now = Date.now();
 
@@ -10,6 +12,27 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
         if (p.offline) continue;
         if (p.abilityCooldown > 0) p.abilityCooldown -= 33;
         if (p.stairCooldown > 0) p.stairCooldown -= 33;
+
+       // ЗРИТЕЛЬ: слежка + свободный полёт (WASD срывает слежку)
+        if (p.role === 'spectator') {
+            const k = p.keys;
+            const moving = k['w'] || k['a'] || k['s'] || k['d'] || k['arrowup'] || k['arrowdown'] || k['arrowleft'] || k['arrowright'];
+            if (p.spectateTargetId && moving) { p.spectateTargetId = null; io.to(id).emit('spectateFree', {}); }
+            if (p.spectateTargetId) {
+                const t = players[p.spectateTargetId];
+                if (t && !t.offline && t.role !== 'spectator') { p.x = t.x; p.y = t.y; p.floor = t.floor || 1; }
+                else p.spectateTargetId = null;
+            } else {
+                let dx = 0, dy = 0;
+                if (k['w'] || k['arrowup']) dy -= SPEC_SPEED;
+                if (k['s'] || k['arrowdown']) dy += SPEC_SPEED;
+                if (k['a'] || k['arrowleft']) dx -= SPEC_SPEED;
+                if (k['d'] || k['arrowright']) dx += SPEC_SPEED;
+                p.x = Math.max(20, Math.min(currentMap.w - 20, p.x + dx));
+                p.y = Math.max(20, Math.min(currentMap.h - 20, p.y + dy));
+            }
+            continue;
+        }
 
         if (p.role === 'student' && p.healthState === 'hooked') {
             p.hookTimer -= 33;
@@ -20,13 +43,8 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
         if (p.role === 'student' && p.healthState === 'carried') {
             const carrier = players[p.carriedBy];
             if (carrier && !carrier.offline) {
-                p.x = carrier.x;
-                p.y = carrier.y - 12;
-                p.floor = carrier.floor;
-            } else {
-                p.healthState = 'dying';
-                p.carriedBy = null;
-            }
+                p.x = carrier.x; p.y = carrier.y - 12; p.floor = carrier.floor;
+            } else { p.healthState = 'dying'; p.carriedBy = null; }
             continue;
         }
 
@@ -60,9 +78,7 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
                 if ((st.floor || 1) === p.floor &&
                     p.x > st.x && p.x < st.x + st.w &&
                     p.y > st.y && p.y < st.y + st.h) {
-                    p.floor = st.targetFloor;
-                    p.x = st.targetX;
-                    p.y = st.targetY;
+                    p.floor = st.targetFloor; p.x = st.targetX; p.y = st.targetY;
                     p.stairCooldown = 1500;
                     io.to(id).emit('floorChanged', { floor: p.floor });
                     break;
@@ -72,8 +88,7 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
 
         for (const trap of traps) {
             if (trap.active && (trap.floor || 1) === p.floor && p.role === 'student' && Math.hypot(p.x - trap.x, p.y - trap.y) < 22) {
-                trap.active = false;
-                p.slowUntil = now + 3500;
+                trap.active = false; p.slowUntil = now + 3500;
                 io.emit('trapTriggered', { id, trap });
             }
         }
@@ -84,14 +99,10 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
                 const other = players[otherId];
                 if (otherId !== id && other.role === 'student' && other.healthState === 'hooked' && other.floor === p.floor) {
                     if (Math.hypot(p.x - other.x, p.y - other.y) < INTERACT_RANGE) {
-                        other.unhookProgress += 2.2;
-                        didAction = true;
+                        other.unhookProgress += 2.2; didAction = true;
                         if (other.unhookProgress >= 100) {
-                            other.unhookProgress = 0;
-                            other.healthState = 'injured';
-                            if (other.hookId !== null && currentMap.hooks[other.hookId]) {
-                                currentMap.hooks[other.hookId].victimId = null;
-                            }
+                            other.unhookProgress = 0; other.healthState = 'injured';
+                            if (other.hookId !== null && currentMap.hooks[other.hookId]) currentMap.hooks[other.hookId].victimId = null;
                             other.hookId = null;
                             io.emit('playerUnhooked', { id: other.id, name: other.name, rescuer: p.name });
                         }
@@ -104,8 +115,7 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
                     const other = players[otherId];
                     if (otherId !== id && other.role === 'student' && (other.healthState === 'injured' || other.healthState === 'dying') && other.floor === p.floor) {
                         if (Math.hypot(p.x - other.x, p.y - other.y) < INTERACT_RANGE) {
-                            other.recoverProgress += 1.4;
-                            didAction = true;
+                            other.recoverProgress += 1.4; didAction = true;
                             if (other.recoverProgress >= 100) {
                                 other.recoverProgress = 0;
                                 other.healthState = other.healthState === 'dying' ? 'injured' : 'healthy';
@@ -122,10 +132,7 @@ function gameTick(players, traps, currentMap, io, endGame, gameState) {
                 for (const g of currentMap.generators) {
                     if (!g.fixed && (g.floor || 1) === p.floor && Math.hypot(p.x - (g.x + g.w / 2), p.y - (g.y + g.h / 2)) < REPAIR_RANGE) {
                         g.progress = Math.min(100, g.progress + rate);
-                        if (g.progress >= 100) {
-                            g.fixed = true;
-                            io.emit('genFixed', { name: g.name });
-                        }
+                        if (g.progress >= 100) { g.fixed = true; io.emit('genFixed', { name: g.name }); }
                         break;
                     }
                 }

@@ -1,0 +1,137 @@
+import { S, me, flash } from './state.js';
+import { el } from './dom.js';
+import { MAPS_META, CHAT_LIFETIME } from './config.js';
+
+export function init() {
+    el.joinBtn.addEventListener('click', join);
+    el.nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
+    el.startBtn.addEventListener('click', () => S.socket.emit('startGame'));
+
+    window.setRole = (t, r) => S.socket.emit('assignRole', { targetId: t, role: r });
+    window.setManiacClass = (t, c) => S.socket.emit('setManiacClass', { targetId: t, maniacClass: c });
+    window.setStudentClass = c => S.socket.emit('setStudentClass', { studentClass: c });
+    window.transferHost = t => { if (confirm('Передать права хоста этому игроку?')) S.socket.emit('transferHost', t); };
+    window.kickPlayer = t => { if (confirm('Кикнуть этого игрока из комнаты?')) S.socket.emit('kickPlayer', t); };
+    window.toggleAdminPanel = toggleAdminPanel;
+    window.submitAdminPass = () => S.socket.emit('adminAuth', el.adminPassInput.value);
+    window.adminCmd = (a, t = null, v = null) => { S.socket.emit('adminAction', { action: a, targetId: t, value: v }); setTimeout(renderAdminPlayers, 150); };
+    window.toggleWallhack = () => { S.adminWallhack = !S.adminWallhack; flash(S.adminWallhack ? '👁️ Валлхак ВКЛ' : '🌑 Валлхак ВЫКЛ'); };
+}
+
+function join() {
+    const name = el.nameInput.value.trim() || 'Студент';
+    S.joinedName = name;
+    el.ui.style.display = 'none';
+    S.socket.emit('joinGame', name);
+    setTimeout(() => el.canvasFocus ? el.canvasFocus() : document.getElementById('gameCanvas').focus(), 100);
+}
+
+export function showLobby() { el.lobby.style.display = 'block'; updateMapSelect(); updateLobby(); }
+
+export function updateMapSelect() {
+    el.mapSelect.innerHTML = '';
+    for (const [key, name] of Object.entries(MAPS_META)) {
+        const btn = document.createElement('button');
+        btn.className = 'map-btn' + (S.currentMapKey === key ? ' selected' : '');
+        btn.innerText = name;
+        btn.onclick = () => S.socket.emit('selectMap', key);
+        if (S.myId !== S.hostId) { btn.style.opacity = '0.5'; btn.style.cursor = 'not-allowed'; }
+        el.mapSelect.appendChild(btn);
+    }
+}
+
+export function updateLobby() {
+    el.playerList.innerHTML = '';
+    const iAmHost = S.myId === S.hostId;
+    for (const id in S.players) {
+        const p = S.players[id];
+        const row = document.createElement('div');
+        row.className = 'player-row';
+        const isMe = id === S.myId;
+        row.style.background = p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : p.role === 'spectator' ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
+        let html = `<div><span class="name" style="color:${p.color}">${p.name}${isMe ? ' (ты)' : ''}${p.isHost ? ' 👑' : ''}</span> <span class="role">${p.role === 'maniac' ? '🐺 МАНЬЯК' : p.role === 'furry' ? '🐾 ФУРРИ' : p.role === 'spectator' ? '👁️ ЗРИТЕЛЬ' : '🎒 Студент'}</span></div><div>`;
+        if (p.role === 'maniac') {
+            html += '<div class="class-select">';
+            for (const [key, cls] of Object.entries(S.maniacClasses)) html += `<button class="class-btn${p.maniacClass === key ? ' selected' : ''}" onclick="setManiacClass('${id}','${key}')" title="${cls.desc}">${cls.name}</button>`;
+            html += '</div>';
+        } else if (p.role === 'student' && isMe) {
+            html += '<div class="class-select">';
+            for (const [key, cls] of Object.entries(S.studentClasses)) html += `<button class="class-btn${p.studentClass === key ? ' selected' : ''}" onclick="setStudentClass('${key}')" title="${cls.desc}">${cls.name}</button>`;
+            html += '</div>';
+        }
+        if (iAmHost) {
+            html += `<button class="blue" onclick="setRole('${id}','maniac')">🐺 Маньяк</button> <button onclick="setRole('${id}','student')">🎒 Студент</button> <button style="background:#64748b;" onclick="setRole('${id}','spectator')">👁️ Зритель</button>`;
+            if (!isMe) {
+                html += ` <button style="background:#d97706;" onclick="transferHost('${id}')">👑 Хост</button>`;
+                html += ` <button style="background:#b91c1c;" onclick="kickPlayer('${id}')">🚫 Кик</button>`;
+            }
+        }
+        html += '</div>';
+        row.innerHTML = html;
+        el.playerList.appendChild(row);
+    }
+    el.startBtn.style.display = iAmHost ? 'inline-block' : 'none';
+    el.hostHint.innerText = !S.hostId ? 'Нет хоста' : iAmHost ? 'Ты хост — настрой роли и жми Старт' : 'Ждём хоста...';
+    updateMapSelect();
+}
+
+export function updateRole() {
+    const p = me(); if (!p) return;
+    let label = { maniac: '🐺 Маньяк', student: '🎒 Студент', furry: '🐾 Фурри', spectator: '👁️ Зритель' }[p.role];
+    if (p.role === 'maniac' && S.maniacClasses[p.maniacClass]) label += ' (' + S.maniacClasses[p.maniacClass].name + ')';
+    if (p.role === 'student' && S.studentClasses[p.studentClass]) label += ' (' + S.studentClasses[p.studentClass].name + ')';
+    el.roleDisplay.innerText = `${p.name} | ${label}`;
+    el.roleDisplay.style.color = p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : p.role === 'spectator' ? '#94a3b8' : '#2ed573';
+}
+
+export function renderChat() {
+    const now = Date.now();
+    S.chatHistory = S.chatHistory.filter(m => now - m.timestamp < CHAT_LIFETIME);
+    el.chatMessages.innerHTML = S.chatHistory.map(m => {
+        const opacity = 1 - (now - m.timestamp) / CHAT_LIFETIME;
+        const mine = m.id === S.myId ? ' (ты)' : '';
+        return `<div style="opacity:${opacity}; margin:3px 0; font-size:13px; color:${m.color}; background:rgba(0,0,0,0.65); padding:3px 8px; border-radius:4px; border-left:2px solid ${m.color};"><b>${m.name}${mine}</b>: ${escapeHtml(m.text)}</div>`;
+    }).join('');
+}
+function escapeHtml(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+
+export function toggleAdminPanel() {
+    const hidden = el.adminPanel.style.display === 'none' || !el.adminPanel.style.display;
+    el.adminPanel.style.display = hidden ? 'block' : 'none';
+    if (hidden) { if (S.isAdmin) renderAdminPlayers(); else el.adminPassInput.focus(); }
+    else document.getElementById('gameCanvas').focus();
+}
+
+export function renderAdminPlayers() {
+    const list = el.adminPlayerList; if (!list) return;
+    list.innerHTML = '';
+    for (const id in S.players) {
+        const p = S.players[id];
+        const row = document.createElement('div');
+        row.style.cssText = 'background:#1e293b; padding:8px 10px; border-radius:6px; display:flex; flex-direction:column; gap:6px;';
+        row.innerHTML = `
+            <div style="display:flex; justify-content:space-between; font-size:13px;">
+                <b style="color:${p.color}">${p.name} ${id === S.myId ? '(ты)' : ''} ${p.isHost ? '👑' : ''}</b>
+                <span>${p.role} | ${p.floor || 1} эт. | ${p.healthState || 'ok'}</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpToPlayer','${id}')">🌀 К нему</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpPlayerToMe','${id}')">🧲 Ко мне</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('healPlayer','${id}')">🩹 Вылечить</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('downPlayer','${id}')">💀 Повалить</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('convertPlayer','${id}')">🐾 В фурри</button>
+                <button style="padding:4px 8px; font-size:11px; background:#64748b;" onclick="adminCmd('setRoleNow','${id}','spectator')">👁️ Зритель</button>
+                <button style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="adminCmd('transferHost','${id}')">👑 Хост</button>
+                ${id !== S.myId ? `<button style="padding:4px 8px; font-size:11px; background:#b91c1c;" onclick="adminCmd('kick','${id}')">🚫 Кик</button>` : ''}
+            </div>`;
+        list.appendChild(row);
+    }
+}
+
+export function spawnBlood(x, y, floor, count = 8) {
+    for (let i = 0; i < count; i++) S.bloodDecals.push({ x: x + (Math.random() - 0.5) * 32, y: y + (Math.random() - 0.5) * 32, r: 2 + Math.random() * 5.5, floor, alpha: 0.75 + Math.random() * 0.25 });
+    if (S.bloodDecals.length > 350) S.bloodDecals.splice(0, 40);
+}
+export function spawnSpark(x, y, floor) {
+    S.particles.push({ x, y, floor, vx: (Math.random() - 0.5) * 5, vy: (Math.random() - 0.5) * 5, life: 16 + Math.random() * 10, color: Math.random() < 0.5 ? '#feca57' : '#ff9f43', size: 2 + Math.random() * 2 });
+}
